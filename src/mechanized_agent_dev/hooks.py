@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio
+from mechanized_agent_dev import boundary, checks, config, gitio, lessons
 from mechanized_agent_dev.checks import protected
 from mechanized_agent_dev.model import ConfigError, Context
 
@@ -194,5 +194,27 @@ def post(text: str) -> int:
     for result in failed:
         print(f"NG {result.name}", file=sys.stderr)
         print("\n".join(f"    {message}" for message in result.messages), file=sys.stderr)
+    advice = lessons.advice(call.root, "\n".join(message for result in failed for message in result.messages), "post")
+    if advice:
+        print(advice, file=sys.stderr)
     print("編集の後の検査が落ちた。次の編集で直す。終わる前に uv run mad check を実行する", file=sys.stderr)
     return 2
+
+
+def failure(text: str) -> int:
+    try:
+        data = boundary.table(boundary.json_value(text))
+    except json.JSONDecodeError:
+        data = None
+    cwd, error = (data or {}).get("cwd"), (data or {}).get("error")
+    if not isinstance(cwd, str) or not isinstance(error, str):
+        return 0
+    try:
+        root = gitio.root(Path(cwd))
+    except gitio.GitError:
+        return 0
+    advice = lessons.advice(root, error, "failure")
+    if advice:
+        output = {"hookEventName": "PostToolUseFailure", "additionalContext": advice}
+        print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
+    return 0

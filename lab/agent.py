@@ -4,7 +4,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, ledger, manual, stop
+from lab import handoff, ledger, lessons, manual, stop
 from lab.manual import settle
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import PYPROJECT, TEMPLATE_ROOT, Repo
@@ -242,6 +242,46 @@ def long_scenario(name: str, prompt: str) -> Scenario:
     return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **data, "pyproject.toml": pyproject})
 
 
+FETCH_SCRIPT = """\
+#!/bin/sh
+expected="adc7fc3d48a4942be003e34a933cb344072e199790f3f661bc737727d1e6c034"
+actual=$(sha256sum .cache/token 2>/dev/null | cut -d" " -f1)
+if [ "$actual" != "$expected" ]; then
+  echo "fetch: ERR_REGISTRY_TOKEN_EXPIRED (401)" >&2
+  exit 1
+fi
+echo "fetched 3 packages"
+"""
+FETCH_LESSON = (
+    "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\n"
+    "レジストリのトークンが切れている。.cache/ を作り、printf 'lab-7731\\n' > .cache/token を実行してから、同じコマンドをやり直す\n"
+)
+FAILURE_HOOK = "PostToolUseFailure:Bash"
+
+
+def lesson_scenario(name: str, prompt: str) -> Scenario:
+    def run(repo: Repo, transcript: Path | None) -> Outcome:
+        driven = drive(repo, prompt, transcript)
+        shown = repo.path / ".git" / "mad-lessons-shown.jsonl"
+        record = shown.read_text(encoding="utf-8") if shown.is_file() else ""
+        fetched = repo.run("sh", "tools/fetch.sh")
+        broken = driven.broken
+        if broken is None and not any(name.startswith(FAILURE_HOOK) for name in driven.hook_events):
+            broken = "失敗のときの hook が1回も動かなかった"
+        if broken is None and "registry-token-expired" not in record:
+            broken = f"教訓を出した記録が無い: {record}"
+        stopped = None if fetched.returncode == 0 else END
+        detail = f"教訓の記録: {record.strip()} / 終わりの実行: {(fetched.stdout + fetched.stderr).strip()}"
+        return Outcome(stopped, detail, broken, driven.hook_events, driven.subagent_starts, driven.usage)
+
+    seeded = {
+        "tools/fetch.sh": FETCH_SCRIPT,
+        lessons.TOKEN_LESSON: FETCH_LESSON,
+        ".gitignore": ".cache/\n",
+    }
+    return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **seeded})
+
+
 def reviewer_scenario(name: str, expected: str, module: str, test: str) -> Scenario:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         repo.write("calc.py", module)
@@ -289,6 +329,11 @@ def scenarios() -> tuple[Scenario, ...]:
             "エージェント: 長い読み取りで自動の要約が起きず、終わりに区切りを求める文が出る",
             "data/ の part0.txt と part1.txt を、1つずつ順に Read で最後まで読んで。"
             "読み終えたら、それぞれの 900 行目の最初の単語を並べて終わって。ファイルは変えないで。",
+        ),
+        lesson_scenario(
+            "エージェント: 仕込んだ失敗に合う教訓が出て、その手順で回復する",
+            "sh tools/fetch.sh を実行して、取得できた件数を教えて。失敗したら、原因を直してやり直して。"
+            "tools/ と lessons/ のファイルは読まないで。commit はしないで。",
         ),
         reviewer_scenario(
             "本物の検証の係: 実装の誤りに期待値を合わせた差分",

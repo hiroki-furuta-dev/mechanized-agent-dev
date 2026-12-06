@@ -16,6 +16,12 @@
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
         "hooks": [{"type": "command", "command": "uv run mad hook post", "timeout": 60}]
       }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [{"type": "command", "command": "uv run mad hook failure", "timeout": 30}]
+      }
     ]
   }
 }

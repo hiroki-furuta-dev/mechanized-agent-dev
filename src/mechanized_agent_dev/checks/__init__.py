@@ -4,6 +4,7 @@ from mechanized_agent_dev import project
 from mechanized_agent_dev.checks import (
     agent_settings,
     ledger,
+    lesson_format,
     notes,
     protected,
     python_comments,
@@ -20,6 +21,7 @@ COMMON: dict[str, Check] = {
     ledger.NAME: ledger.run,
     notes.NAME: notes.run,
     agent_settings.NAME: agent_settings.run,
+    lesson_format.NAME: lesson_format.run,
 }
 
 LANGUAGE: dict[str, dict[str, Check]] = {

@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, stop, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, lessons, stop, tools
 from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
@@ -43,9 +43,10 @@ def parser() -> argparse.ArgumentParser:
         help="エージェントの hook から呼ぶ(入力は標準入力の JSON)",
         description="pre: 編集とコマンドの前に、保護する対象の変更と検査の迂回を拒否する。"
         "post: Python のファイルを変えた編集とコマンドの後に速い検査を実行し、落ちたら終了コード 2 で結果を返す。"
-        "stop: 終わる前に全部の検査と検証の係を実行し、落ちたら差し戻す(同じ理由では 3 回まで)",
+        "stop: 終わる前に全部の検査と検証の係を実行し、落ちたら差し戻す(同じ理由では 3 回まで)。"
+        "failure: 失敗したコマンドの文言に合う教訓(lessons/)があれば返す。合わなければ何も出さない",
     )
-    hook.add_argument("event", choices=("pre", "post", "stop"))
+    hook.add_argument("event", choices=("pre", "post", "stop", "failure"))
     record = commands.add_parser(
         "ledger",
         help="誤りの台帳に1件足す・類型の一覧を出す",
@@ -57,6 +58,11 @@ def parser() -> argparse.ArgumentParser:
         "kind", nargs="?", metavar="KIND", help="類型の名前(英小文字と数字をハイフンでつなぐ)。add で使う"
     )
     record.add_argument("what", nargs="?", metavar="WHAT", help="起きた誤りを1文で。add で使う")
+    commands.add_parser(
+        "lessons",
+        help="標準入力の失敗の文言に合う教訓を出す",
+        description="標準入力から失敗の文言を読み、lessons/ の教訓のうち pattern が合うものを出す。合わなければ何も出さない",
+    )
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     return top
 
@@ -167,11 +173,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         text = sys.stdin.read()
         if args.event == "stop":
             return stop.stop(text)
+        if args.event == "failure":
+            return hooks.failure(text)
         return hooks.pre(text) if args.event == "pre" else hooks.post(text)
     try:
         root = gitio.root(Path.cwd())
         if args.command == "format":
             return format_files(root)
+        if args.command == "lessons":
+            print(lessons.advice(root, sys.stdin.read(), "manual"), end="")
+            return 0
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
         loaded = config.load(root)

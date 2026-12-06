@@ -9,6 +9,7 @@ COMMANDS = {
     "PreToolUse": "uv run mad hook pre",
     "PostToolUse": "uv run mad hook post",
     "Stop": "uv run mad hook stop",
+    "PostToolUseFailure": "uv run mad hook failure",
 }
 
 

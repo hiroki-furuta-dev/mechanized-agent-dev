@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, handoff
+from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons
 from mechanized_agent_dev.model import Config, ConfigError, Context, Result
 
 REVIEWER_FLAG = "MAD_REVIEWER"
@@ -129,7 +129,8 @@ def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], d
     if failed:
         key = "checks:" + ",".join(result.name for result in failed)
         fix = "終わる前の検査が落ちた。上の直し方に従って直してから終わる。確かめるには uv run mad check を実行する"
-        return Problem(key, f"{render(tuple(failed))}\n{fix}"), ""
+        advice = lessons.advice(root, render(tuple(failed)), "stop")
+        return Problem(key, f"{render(tuple(failed))}\n{fix}" + (f"\n{advice}" if advice else "")), ""
     if not loaded.reviewer:
         return None, ""
     ok, text = review(root, diff, results)

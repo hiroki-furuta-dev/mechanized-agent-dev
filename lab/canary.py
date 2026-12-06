@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, ledger, manual, population, stop
+from lab import handoff, hooks, ledger, lessons, manual, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -29,6 +29,7 @@ def by_name(name: str) -> Scenario:
             *stop.SCENARIOS,
             *ledger.SCENARIOS,
             *handoff.SCENARIOS,
+            *lessons.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -265,6 +266,30 @@ CANARIES = (
         "    if not found:",
         "    if True:",
         by_name("設定: 時間の経過での要約を切っていない"),
+        BYPASSED,
+    ),
+    Canary(
+        "教訓の照合が何にも合わないようにする",
+        "lessons.py",
+        "    return [lesson for lesson in lessons if lesson.pattern.search(text)][:LIMIT]",
+        "    return [lesson for lesson in lessons if not text][:LIMIT]",
+        by_name("教訓: 仕込んだ失敗の文言では、合う教訓だけが出る"),
+        BYPASSED,
+    ),
+    Canary(
+        "教訓の照合が何にでも合うようにする",
+        "lessons.py",
+        "    return [lesson for lesson in lessons if lesson.pattern.search(text)][:LIMIT]",
+        "    return [lesson for lesson in lessons if text][:LIMIT]",
+        by_name("教訓: 合わない失敗では何も出ない"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "教訓の書式の検査を壊す",
+        "checks/lesson_format.py",
+        "    if not messages:",
+        "    if True:",
+        by_name("教訓: 書式に合わない教訓を足す(pattern: .*)"),
         BYPASSED,
     ),
 )
