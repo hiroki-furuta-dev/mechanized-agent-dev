@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio
+from mechanized_agent_dev import boundary, checks, config, gitio, handoff
 from mechanized_agent_dev.model import Config, ConfigError, Context, Result
 
 REVIEWER_FLAG = "MAD_REVIEWER"
@@ -177,6 +177,18 @@ def decide(root: Path) -> dict[str, str] | None:
     return {"decision": "block", "reason": f"{problem.reason}\n(同じ理由での差し戻し {count}/{LIMIT} 回目)"}
 
 
+def with_context_notice(root: Path, data: dict[str, object], decision: dict[str, str] | None) -> dict[str, str] | None:
+    try:
+        threshold = config.load(root).handoff_tokens
+    except ConfigError:
+        return decision
+    notice = handoff.notice(root, data.get("transcript_path"), data.get("session_id"), threshold)
+    if notice is None:
+        return decision
+    before = (decision or {}).get("systemMessage")
+    return {"systemMessage": f"{before}\n{notice}" if before else notice}
+
+
 def stop(text: str) -> int:
     if os.environ.get(REVIEWER_FLAG) == "1":
         return 0
@@ -196,6 +208,8 @@ def stop(text: str) -> int:
     except gitio.GitError:
         return 0
     decision = decide(root)
+    if decision is None or "decision" not in decision:
+        decision = with_context_notice(root, data or {}, decision)
     if decision is not None:
         print(json.dumps(decision, ensure_ascii=False))
     return 0

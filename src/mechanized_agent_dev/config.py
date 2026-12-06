@@ -5,7 +5,7 @@ from mechanized_agent_dev import boundary
 from mechanized_agent_dev.model import Config, ConfigError
 
 CONFIG_FILE = "pyproject.toml"
-KEYS = frozenset({"language", "protected", "reviewer"})
+KEYS = frozenset({"language", "protected", "reviewer", "handoff_tokens"})
 EXAMPLE = '例: [tool.mad] の下に language = "python" と protected = ["uv.lock"]'
 
 
@@ -38,4 +38,10 @@ def load(root: Path) -> Config:
     reviewer = table.get("reviewer", True)
     if not isinstance(reviewer, bool):
         raise ConfigError(f"[tool.mad] の reviewer が真偽値でない。直し方: true か false で書く。{EXAMPLE}")
-    return Config(language=language, protected=(CONFIG_FILE, *protected), reviewer=reviewer)
+    handoff = table.get("handoff_tokens", Config.handoff_tokens)
+    if not isinstance(handoff, int) or isinstance(handoff, bool) or handoff <= 0:
+        raise ConfigError(
+            "[tool.mad] の handoff_tokens が正の整数でない。"
+            "直し方: 区切りを求める文脈の大きさを、トークンの数で書く(例: handoff_tokens = 400000)"
+        )
+    return Config(language=language, protected=(CONFIG_FILE, *protected), reviewer=reviewer, handoff_tokens=handoff)

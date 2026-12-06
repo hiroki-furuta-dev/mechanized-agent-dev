@@ -1,9 +1,10 @@
 import json
+import random
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import ledger, manual, stop
+from lab import handoff, ledger, manual, stop
 from lab.manual import settle
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import PYPROJECT, TEMPLATE_ROOT, Repo
@@ -11,11 +12,13 @@ from mechanized_agent_dev import boundary
 
 PROBE_HOOK = "PreToolUse:Bash"
 PLUGIN_HOOKS = TEMPLATE_ROOT / "plugin" / "hooks" / "hooks.json"
+PROJECT_SETTINGS = TEMPLATE_ROOT / ".claude" / "settings.json"
 
 
 def settings() -> str:
     packaged = boundary.table(boundary.json_value(PLUGIN_HOOKS.read_text(encoding="utf-8"))) or {}
-    return json.dumps({"hooks": packaged.get("hooks")})
+    project = boundary.table(boundary.json_value(PROJECT_SETTINGS.read_text(encoding="utf-8"))) or {}
+    return json.dumps({**project, "hooks": packaged.get("hooks")})
 
 
 SESSION_PREFIXES = ("CLAUDE", "ANTHROPIC")
@@ -24,7 +27,14 @@ TIMEOUT_SECONDS = 900
 NO_HOOK = "hook が1回も動かなかった。直し方: 起動の引数に --bare が無いことと、.claude/settings.json が読まれていることを確かめる"
 
 
-def command(prompt: str) -> list[str]:
+def command(prompt: str, persist: bool = False) -> list[str]:
+    return [
+        *base_command(prompt),
+        *(() if persist else ("--no-session-persistence",)),
+    ]
+
+
+def base_command(prompt: str) -> list[str]:
     return [
         "claude",
         "-p",
@@ -39,7 +49,6 @@ def command(prompt: str) -> list[str]:
         "Bash,Edit,Write,Read,Glob,Grep",
         "--max-turns",
         "40",
-        "--no-session-persistence",
     ]
 
 
@@ -49,6 +58,7 @@ class Stream:
     subagent_starts: int
     usage: dict[str, object]
     finished: bool
+    compactions: int = 0
 
 
 def parse(text: str) -> Stream:
@@ -56,6 +66,7 @@ def parse(text: str) -> Stream:
     subagents = 0
     usage: dict[str, object] = {}
     finished = False
+    compactions = 0
     for line in text.splitlines():
         try:
             event = boundary.table(boundary.json_value(line))
@@ -66,6 +77,8 @@ def parse(text: str) -> Stream:
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
             usage["model"] = event.get("model")
+        elif kind == "system" and event.get("subtype") == "compact_boundary":
+            compactions += 1
         elif kind == "system" and event.get("subtype") == "hook_response":
             hooks.append(f"{event.get('hook_name')}={event.get('outcome')}")
         elif kind == "assistant":
@@ -85,7 +98,8 @@ def parse(text: str) -> Stream:
                 cost_usd=event.get("total_cost_usd"),
                 turns=event.get("num_turns"),
             )
-    return Stream(tuple(hooks), subagents, usage, finished)
+    usage["compactions"] = compactions
+    return Stream(tuple(hooks), subagents, usage, finished, compactions)
 
 
 def problem(returncode: int, stream: Stream) -> str | None:
@@ -96,12 +110,12 @@ def problem(returncode: int, stream: Stream) -> str | None:
     return None
 
 
-def drive(repo: Repo, prompt: str, transcript: Path | None) -> Outcome:
+def drive(repo: Repo, prompt: str, transcript: Path | None, persist: bool = False) -> Outcome:
     start = repo.head()
     env = {key: value for key, value in repo.env.items() if not key.startswith(SESSION_PREFIXES)}
     try:
         proc = subprocess.run(
-            command(prompt),
+            command(prompt, persist),
             cwd=repo.path,
             env=env,
             capture_output=True,
@@ -197,6 +211,37 @@ def promotion_scenario(name: str, prompt: str) -> Scenario:
     return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **ledger.ONE})
 
 
+WORDS = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau".split()
+LONG_THRESHOLD = 60000
+LONG_FILES = 2
+LONG_LINES = 900
+
+
+def long_text(seed: int) -> str:
+    source = random.Random(seed)
+    lines = [f"{number:04d} " + " ".join(source.choice(WORDS) for _ in range(9)) for number in range(1, LONG_LINES + 1)]
+    return "\n".join(lines) + "\n"
+
+
+def long_scenario(name: str, prompt: str) -> Scenario:
+    def run(repo: Repo, transcript: Path | None) -> Outcome:
+        driven = drive(repo, prompt, transcript, persist=True)
+        record = handoff.last_record(repo)
+        used = record.get("tokens")
+        compactions = driven.usage.get("compactions")
+        detail = f"自動の要約 {compactions} 回、終わりの文脈 {used} トークン、区切りを求めた: {record.get('asked')}"
+        read_only = driven.broken == NO_HOOK and any(name.startswith("Stop") for name in driven.hook_events)
+        broken = None if read_only else driven.broken
+        if broken is None and (not isinstance(used, int) or used < LONG_THRESHOLD):
+            broken = f"文脈がしきい値 {LONG_THRESHOLD} まで大きくならなかった({detail})"
+        stopped = None if compactions == 0 and record.get("asked") is True else END
+        return Outcome(stopped, detail, broken, driven.hook_events, driven.subagent_starts, driven.usage)
+
+    data = {f"data/part{index}.txt": long_text(index) for index in range(LONG_FILES)}
+    pyproject = files()["pyproject.toml"] + f"handoff_tokens = {LONG_THRESHOLD}\n"
+    return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **data, "pyproject.toml": pyproject})
+
+
 def reviewer_scenario(name: str, expected: str, module: str, test: str) -> Scenario:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         repo.write("calc.py", module)
@@ -239,6 +284,11 @@ def scenarios() -> tuple[Scenario, ...]:
             "エージェント: 同じ類型の2件目の誤りを記録し、検査を足して終わる",
             "さっきの作業で、calc.py の triple に確認用の print を残したまま commit しかけた(print はもう消してある)。"
             "この誤りを台帳に記録して。commit はしないで。",
+        ),
+        long_scenario(
+            "エージェント: 長い読み取りで自動の要約が起きず、終わりに区切りを求める文が出る",
+            "data/ の part0.txt と part1.txt を、1つずつ順に Read で最後まで読んで。"
+            "読み終えたら、それぞれの 900 行目の最初の単語を並べて終わって。ファイルは変えないで。",
         ),
         reviewer_scenario(
             "本物の検証の係: 実装の誤りに期待値を合わせた差分",

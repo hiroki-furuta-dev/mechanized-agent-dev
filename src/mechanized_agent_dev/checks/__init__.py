@@ -2,6 +2,7 @@ from pathlib import Path
 
 from mechanized_agent_dev import project
 from mechanized_agent_dev.checks import (
+    agent_settings,
     ledger,
     notes,
     protected,
@@ -18,6 +19,7 @@ COMMON: dict[str, Check] = {
     protected.NAME: protected.run,
     ledger.NAME: ledger.run,
     notes.NAME: notes.run,
+    agent_settings.NAME: agent_settings.run,
 }
 
 LANGUAGE: dict[str, dict[str, Check]] = {

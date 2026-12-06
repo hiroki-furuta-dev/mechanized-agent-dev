@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import hooks, ledger, manual, population, stop
+from lab import handoff, hooks, ledger, manual, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -22,7 +22,14 @@ class Canary:
 def by_name(name: str) -> Scenario:
     return next(
         scenario
-        for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *stop.SCENARIOS, *ledger.SCENARIOS)
+        for scenario in (
+            *manual.SCENARIOS,
+            *population.SCENARIOS,
+            *hooks.SCENARIOS,
+            *stop.SCENARIOS,
+            *ledger.SCENARIOS,
+            *handoff.SCENARIOS,
+        )
         if scenario.name == name
     )
 
@@ -234,6 +241,30 @@ CANARIES = (
         "        if code == 0:",
         "        if True:",
         by_name("台帳: 足した検査が、再発した誤りを止める"),
+        BYPASSED,
+    ),
+    Canary(
+        "区切りのしきい値の判定を壊す",
+        "handoff.py",
+        "    asked = used is not None and used >= threshold",
+        "    asked = False",
+        by_name("文脈: しきい値を超えた回の終わりに、区切りを求める文が出る"),
+        BYPASSED,
+    ),
+    Canary(
+        "区切りを毎回求めるようにする",
+        "handoff.py",
+        "    asked = used is not None and used >= threshold",
+        "    asked = used is not None",
+        by_name("文脈: しきい値より下の回は、区切りを求めない"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "エージェントの設定の検査を壊す",
+        "checks/agent_settings.py",
+        "    if not found:",
+        "    if True:",
+        by_name("設定: 時間の経過での要約を切っていない"),
         BYPASSED,
     ),
 )

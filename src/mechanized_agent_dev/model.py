@@ -12,6 +12,7 @@ class Config:
     language: str | None
     protected: tuple[str, ...]
     reviewer: bool = True
+    handoff_tokens: int = 400000
 
 
 @dataclass(frozen=True)

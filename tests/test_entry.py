@@ -194,6 +194,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "protected",
         "ledger",
         "notes",
+        "agent-settings",
         "ruff-format",
         "ruff",
         "types",
@@ -238,3 +239,10 @@ def test_project_check_runs_and_its_name_must_not_clash(bare: lab.Repo) -> None:
     bare.write("checks/pytest.py", "import sys\n\nsys.exit(0)\n")
     proc = bare.mad("check")
     assert proc.returncode == 2 and "pytest" in proc.stderr
+
+
+def test_handoff_tokens_must_be_a_positive_integer(bare: lab.Repo) -> None:
+    for value in ("0", '"many"', "true"):
+        bare.write("pyproject.toml", lab.PYPROJECT + f"handoff_tokens = {value}\n")
+        proc = bare.mad("check")
+        assert proc.returncode == 2 and "handoff_tokens" in proc.stderr, value
