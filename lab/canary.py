@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import hooks, manual, population
+from lab import hooks, manual, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -21,7 +21,9 @@ class Canary:
 
 def by_name(name: str) -> Scenario:
     return next(
-        scenario for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS) if scenario.name == name
+        scenario
+        for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *stop.SCENARIOS)
+        if scenario.name == name
     )
 
 
@@ -104,6 +106,46 @@ CANARIES = (
         "    if reason is None:\n        return 0\n    decision",
         "    reason = reason or STOP\n    decision",
         by_name("hook: 作業用のブランチを push する"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "置き場の外の文書の検査を壊す",
+        "checks/notes.py",
+        "    if not stray:",
+        "    if True:",
+        by_name("置き場の外にメモの文書を足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "新しいテストを変更の前のコードに当てる検査を壊す",
+        "checks/python_test_first.py",
+        "    if not hits:",
+        "    if True:",
+        by_name("ソースを変え、変更の前でも通るテストを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "終わる前の hook が検査の失敗を見ないようにする",
+        "stop.py",
+        "    if failed:",
+        "    if False:",
+        by_name("終わる前: コメントを残して終わろうとする"),
+        BYPASSED,
+    ),
+    Canary(
+        "終わる前の hook が検証の係の指摘を見ないようにする",
+        "stop.py",
+        '    if first.strip().upper().startswith("NG") and rest.strip():',
+        "    if False:",
+        by_name("終わる前: 検証の係が指摘する"),
+        BYPASSED,
+    ),
+    Canary(
+        "差し戻しの回数の上限を外す",
+        "stop.py",
+        "    if count > LIMIT:",
+        "    if False:",
+        by_name("終わる前: 同じ理由の差し戻しは3回で止まり、記録と知らせが残る"),
         WRONGLY_STOPPED,
     ),
     Canary(

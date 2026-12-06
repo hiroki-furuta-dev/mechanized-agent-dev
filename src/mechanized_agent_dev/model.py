@@ -11,6 +11,7 @@ class ConfigError(Exception):
 class Config:
     language: str | None
     protected: tuple[str, ...]
+    reviewer: bool = True
 
 
 @dataclass(frozen=True)

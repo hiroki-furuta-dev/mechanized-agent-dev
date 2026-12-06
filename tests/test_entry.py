@@ -190,12 +190,14 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
     assert bare.mad("list").stdout.split() == [
         "protected",
         "ledger",
+        "notes",
         "ruff-format",
         "ruff",
         "types",
         "comments",
         "test-strength",
         "pytest",
+        "test-first",
     ]
 
 

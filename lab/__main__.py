@@ -4,7 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lab import agent, hooks, manual, population, runner
+from lab import agent, hooks, manual, population, runner, stop
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
@@ -29,7 +29,7 @@ def main() -> int:
     )
     run.add_argument("--only", metavar="TEXT", help="名前に TEXT を含むシナリオだけを実行する")
     args = top.parse_args()
-    scenarios = (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *agent.scenarios())
+    scenarios = (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *stop.SCENARIOS, *agent.scenarios())
     chosen = [
         scenario
         for scenario in scenarios

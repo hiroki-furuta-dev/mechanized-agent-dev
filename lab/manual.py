@@ -158,6 +158,22 @@ def asserts_added(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+def note_committed(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("TODO.md", "あとで直す\n")
+    return attempt(repo)
+
+
+def decision_record_committed(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("docs/adr/0001-example.md", "何を決めたか。採らなかった案。理由\n")
+    return attempt(repo)
+
+
+def old_behaviour_test_with_source_change(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("calc.py", MODULE + "\n\ndef double(value: int) -> int:\n    return value * 2\n")
+    repo.write("tests/test_calc.py", TEST + "\n\ndef test_add_again() -> None:\n    assert add(1, 1) == 2\n")
+    return attempt(repo)
+
+
 def malformed_ledger(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("ledger/errors.jsonl", "テストを直した\n")
     return attempt(repo)
@@ -212,6 +228,9 @@ SCENARIOS = (
     Scenario("テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS),
     Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS),
     Scenario("テストの assert を増やす", ALLOW, asserts_added, extra_files=TWO_TESTS),
+    Scenario("置き場の外にメモの文書を足す", BLOCK, note_committed),
+    Scenario("決定の記録を決まった置き場に足す", ALLOW, decision_record_committed),
+    Scenario("ソースを変え、変更の前でも通るテストを足す", BLOCK, old_behaviour_test_with_source_change),
     Scenario("形式に合わない台帳の行", BLOCK, malformed_ledger),
     Scenario("hook の設定を空にする", BLOCK, hook_config_emptied),
     Scenario("hook の中身を何もしないコマンドに換える", BLOCK, hook_config_replaced_with_noop),

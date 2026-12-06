@@ -30,6 +30,26 @@ def show(repo: Path, spec: str) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def changed_against(repo: Path, ref: str) -> tuple[str, ...]:
+    tracked = _names(_git(repo, "diff", "--no-renames", "--name-only", "-z", ref))
+    untracked = _names(_git(repo, "ls-files", "-z", "--others", "--exclude-standard"))
+    return tuple(dict.fromkeys((*tracked, *untracked)))
+
+
+def diff_text(repo: Path, ref: str) -> str:
+    return _git(repo, "diff", "--no-renames", ref)
+
+
+def has_ref(repo: Path, ref: str) -> bool:
+    proc = subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=repo, capture_output=True, check=False)
+    return proc.returncode == 0
+
+
+def archive(repo: Path, ref: str) -> bytes | None:
+    proc = subprocess.run(["git", "archive", "--format=tar", ref], cwd=repo, capture_output=True, check=False)
+    return proc.stdout if proc.returncode == 0 else None
+
+
 def git_dir(repo: Path) -> str:
     return _git(repo, "rev-parse", "--absolute-git-dir").strip()
 

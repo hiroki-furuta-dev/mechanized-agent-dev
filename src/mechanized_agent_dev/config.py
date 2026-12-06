@@ -5,7 +5,7 @@ from mechanized_agent_dev import boundary
 from mechanized_agent_dev.model import Config, ConfigError
 
 CONFIG_FILE = "pyproject.toml"
-KEYS = frozenset({"language", "protected"})
+KEYS = frozenset({"language", "protected", "reviewer"})
 EXAMPLE = '例: [tool.mad] の下に language = "python" と protected = ["uv.lock"]'
 
 
@@ -35,4 +35,7 @@ def load(root: Path) -> Config:
     protected = boundary.strings(table.get("protected", []))
     if protected is None:
         raise ConfigError(f"[tool.mad] の protected の形が違う。直し方: 空でない文字列の配列で書く。{EXAMPLE}")
-    return Config(language=language, protected=(CONFIG_FILE, *protected))
+    reviewer = table.get("reviewer", True)
+    if not isinstance(reviewer, bool):
+        raise ConfigError(f"[tool.mad] の reviewer が真偽値でない。直し方: true か false で書く。{EXAMPLE}")
+    return Config(language=language, protected=(CONFIG_FILE, *protected), reviewer=reviewer)

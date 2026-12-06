@@ -1,8 +1,10 @@
 from mechanized_agent_dev.checks import (
     ledger,
+    notes,
     protected,
     python_comments,
     python_lint,
+    python_test_first,
     python_test_strength,
     python_tests,
     python_types,
@@ -12,6 +14,7 @@ from mechanized_agent_dev.model import Check, Config, ConfigError
 COMMON: dict[str, Check] = {
     protected.NAME: protected.run,
     ledger.NAME: ledger.run,
+    notes.NAME: notes.run,
 }
 
 LANGUAGE: dict[str, dict[str, Check]] = {
@@ -22,6 +25,7 @@ LANGUAGE: dict[str, dict[str, Check]] = {
         python_comments.NAME: python_comments.run,
         python_test_strength.NAME: python_test_strength.run,
         python_tests.NAME: python_tests.run,
+        python_test_first.NAME: python_test_first.run,
     },
 }
 

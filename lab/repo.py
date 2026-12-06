@@ -16,6 +16,7 @@ pythonpath = ["."]
 [tool.mad]
 language = "python"
 protected = [".pre-commit-config.yaml", ".claude/"]
+reviewer = false
 """
 
 MODULE = """\

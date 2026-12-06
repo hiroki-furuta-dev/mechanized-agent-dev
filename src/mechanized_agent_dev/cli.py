@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, stop, tools
 from mechanized_agent_dev.checks import python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
@@ -41,9 +41,10 @@ def parser() -> argparse.ArgumentParser:
         "hook",
         help="エージェントの hook から呼ぶ(入力は標準入力の JSON)",
         description="pre: 編集とコマンドの前に、保護する対象の変更と検査の迂回を拒否する。"
-        "post: Python のファイルを変えた編集とコマンドの後に速い検査を実行し、落ちたら終了コード 2 で結果を返す",
+        "post: Python のファイルを変えた編集とコマンドの後に速い検査を実行し、落ちたら終了コード 2 で結果を返す。"
+        "stop: 終わる前に全部の検査と検証の係を実行し、落ちたら差し戻す(同じ理由では 3 回まで)",
     )
-    hook.add_argument("event", choices=("pre", "post"))
+    hook.add_argument("event", choices=("pre", "post", "stop"))
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     return top
 
@@ -105,6 +106,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = options(argv)
     if args.command == "hook":
         text = sys.stdin.read()
+        if args.event == "stop":
+            return stop.stop(text)
         return hooks.pre(text) if args.event == "pre" else hooks.post(text)
     try:
         root = gitio.root(Path.cwd())

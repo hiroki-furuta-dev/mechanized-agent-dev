@@ -5,7 +5,11 @@ from lab import repo as lab
 from lab.repo import TEMPLATE_ROOT
 from mechanized_agent_dev import boundary
 
-COMMANDS = {"PreToolUse": "uv run mad hook pre", "PostToolUse": "uv run mad hook post"}
+COMMANDS = {
+    "PreToolUse": "uv run mad hook pre",
+    "PostToolUse": "uv run mad hook post",
+    "Stop": "uv run mad hook stop",
+}
 
 
 def test_plugin_hooks_call_only_the_entry() -> None:

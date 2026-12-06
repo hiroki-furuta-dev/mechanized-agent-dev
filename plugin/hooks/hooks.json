@@ -6,6 +6,11 @@
         "hooks": [{"type": "command", "command": "uv run mad hook pre", "timeout": 30}]
       }
     ],
+    "Stop": [
+      {
+        "hooks": [{"type": "command", "command": "uv run mad hook stop", "timeout": 600}]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",

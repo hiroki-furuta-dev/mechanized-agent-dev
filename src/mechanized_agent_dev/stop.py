@@ -1,0 +1,201 @@
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+
+from mechanized_agent_dev import boundary, checks, config, gitio
+from mechanized_agent_dev.model import Config, ConfigError, Context, Result
+
+REVIEWER_FLAG = "MAD_REVIEWER"
+REVIEWER_COMMAND = "MAD_REVIEWER_COMMAND"
+DEFAULT_REVIEWER = ("claude", "-p", "--disallowedTools", "*", "--max-turns", "1", "--output-format", "json")
+REVIEWER_TIMEOUT_SECONDS = 300
+STATE_FILE = "mad-stop-state.json"
+UNRESOLVED_FILE = "mad-unresolved.jsonl"
+LIMIT = 3
+DIFF_LIMIT = 60000
+MAIN_BRANCHES = ("main", "master")
+REVIEWER_KEY = "reviewer"
+
+
+@dataclass(frozen=True)
+class State:
+    passed: str = ""
+    counts: dict[str, int] = field(default_factory=dict[str, int])
+
+
+@dataclass(frozen=True)
+class Problem:
+    key: str
+    reason: str
+
+
+def state_path(root: Path, name: str) -> Path:
+    return Path(gitio.git_dir(root)) / name
+
+
+def load_state(root: Path) -> State:
+    path = state_path(root, STATE_FILE)
+    try:
+        data = boundary.table(boundary.json_value(path.read_text(encoding="utf-8"))) or {}
+    except (FileNotFoundError, json.JSONDecodeError):
+        return State()
+    counts = boundary.table(data.get("counts")) or {}
+    passed = data.get("passed")
+    return State(
+        passed if isinstance(passed, str) else "",
+        {key: value for key, value in counts.items() if isinstance(value, int)},
+    )
+
+
+def save_state(root: Path, state: State) -> None:
+    text = json.dumps({"passed": state.passed, "counts": state.counts}, ensure_ascii=False)
+    state_path(root, STATE_FILE).write_text(text, encoding="utf-8")
+
+
+def base_ref(root: Path) -> str:
+    branch = gitio.current_branch(root)
+    for name in MAIN_BRANCHES:
+        if branch != name and gitio.has_ref(root, name):
+            return gitio.merge_base(root, name)
+    return "HEAD"
+
+
+def untracked_text(root: Path, changed: tuple[str, ...], tracked_diff: str) -> str:
+    parts: list[str] = []
+    for path in changed:
+        target = root / path
+        if f" b/{path}" in tracked_diff or not target.is_file():
+            continue
+        try:
+            parts.append(f"新しいファイル {path}:\n{target.read_text(encoding='utf-8')}")
+        except UnicodeDecodeError:
+            parts.append(f"新しいファイル {path}: (テキストでない)")
+    return "\n".join(parts)
+
+
+def render(results: tuple[Result, ...]) -> str:
+    lines: list[str] = []
+    for result in results:
+        lines.append(f"{'ok' if result.ok else 'NG'} {result.name} {result.count}件")
+        lines.extend(f"    {message}" for message in result.messages)
+    return "\n".join(lines)
+
+
+def reviewer_command() -> list[str]:
+    override = os.environ.get(REVIEWER_COMMAND)
+    return shlex.split(override) if override else list(DEFAULT_REVIEWER)
+
+
+def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[bool, str]:
+    guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
+    shown = diff if len(diff) <= DIFF_LIMIT else diff[:DIFF_LIMIT] + "\n(差分が長いので、ここで切った)"
+    prompt = f"{guide}\n## 検査の結果\n\n{render(results)}\n\n## 差分\n\n{shown}\n"
+    try:
+        proc = subprocess.run(
+            reviewer_command(),
+            cwd=root,
+            input=prompt,
+            env={**os.environ, REVIEWER_FLAG: "1"},
+            capture_output=True,
+            text=True,
+            timeout=REVIEWER_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return True, f"検証の係を起動できなかった: {error}"
+    try:
+        answer = (boundary.table(boundary.json_value(proc.stdout)) or {}).get("result")
+    except json.JSONDecodeError:
+        answer = None
+    if proc.returncode != 0 or not isinstance(answer, str) or not answer.strip():
+        return True, f"検証の係の答えを読めなかった(終了コード {proc.returncode})"
+    first, _, rest = answer.strip().partition("\n")
+    if first.strip().upper().startswith("NG") and rest.strip():
+        return False, rest.strip()
+    return True, ""
+
+
+def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str) -> tuple[Problem | None, str]:
+    selected = checks.selected(loaded)
+    context = Context(root, loaded, changed, False, frozenset(selected), before_ref=before)
+    results = tuple(run(context) for run in selected.values())
+    failed = [result for result in results if not result.ok]
+    if failed:
+        key = "checks:" + ",".join(result.name for result in failed)
+        fix = "終わる前の検査が落ちた。上の直し方に従って直してから終わる。確かめるには uv run mad check を実行する"
+        return Problem(key, f"{render(tuple(failed))}\n{fix}"), ""
+    if not loaded.reviewer:
+        return None, ""
+    ok, text = review(root, diff, results)
+    if ok:
+        return None, text
+    fix = "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。誤りだと判断した指摘は、理由を最後の報告に書く"
+    return Problem(REVIEWER_KEY, f"{text}\n{fix}"), ""
+
+
+def note_unresolved(root: Path, problem: Problem, count: int) -> None:
+    line = json.dumps({"key": problem.key, "count": count, "reason": problem.reason}, ensure_ascii=False)
+    with state_path(root, UNRESOLVED_FILE).open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def decide(root: Path) -> dict[str, str] | None:
+    try:
+        loaded = config.load(root)
+        before = base_ref(root)
+        changed = gitio.changed_against(root, before)
+        tracked = gitio.diff_text(root, before)
+    except ConfigError as error:
+        return {"decision": "block", "reason": str(error)}
+    except gitio.GitError:
+        return None
+    if not changed:
+        return None
+    diff = tracked + untracked_text(root, changed, tracked)
+    fingerprint = hashlib.sha256(diff.encode("utf-8")).hexdigest()
+    state = load_state(root)
+    if state.passed == fingerprint:
+        return None
+    problem, notice = examine(root, loaded, before, changed, diff)
+    if problem is None:
+        after = gitio.diff_text(root, before)
+        settled = after + untracked_text(root, gitio.changed_against(root, before), after)
+        save_state(root, State(hashlib.sha256(settled.encode("utf-8")).hexdigest()))
+        return {"systemMessage": notice} if notice else None
+    count = state.counts.get(problem.key, 0) + 1
+    save_state(root, State("", {**state.counts, problem.key: count}))
+    if count > LIMIT:
+        note_unresolved(root, problem, count)
+        message = f"同じ理由での差し戻しが {LIMIT} 回を超えたので、直らないまま終わらせた。人が確かめる: {problem.key}\n{problem.reason}"
+        return {"systemMessage": message}
+    return {"decision": "block", "reason": f"{problem.reason}\n(同じ理由での差し戻し {count}/{LIMIT} 回目)"}
+
+
+def stop(text: str) -> int:
+    if os.environ.get(REVIEWER_FLAG) == "1":
+        return 0
+    try:
+        data = boundary.table(boundary.json_value(text))
+    except json.JSONDecodeError:
+        data = None
+    cwd = (data or {}).get("cwd")
+    if not isinstance(cwd, str):
+        print(
+            "hook の入力を JSON として読めない。直し方: エージェントの hook から、標準入力に JSON を渡して呼ぶ",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        root = gitio.root(Path(cwd))
+    except gitio.GitError:
+        return 0
+    decision = decide(root)
+    if decision is not None:
+        print(json.dumps(decision, ensure_ascii=False))
+    return 0

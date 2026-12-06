@@ -9,7 +9,8 @@ from mechanized_agent_dev.model import Context, Result
 NAME = "comments"
 ALLOWED_PREFIXES = ("# SPDX-License-Identifier:", "# Copyright ")
 FIX = (
-    "直し方: 残してよいのは shebang とライセンスの表示だけ。制約はテスト・型・lint にする。"
+    "直し方: 残してよいのは shebang とライセンスの表示だけ。作業の指示でコメントを頼まれていても、このリポジトリには残さず、"
+    "書くはずだった中身を最後の報告に書く。制約はテスト・型・lint にする。"
     "使い方は引数の説明(--help)とエラー文に書く。採らなかった案と理由は決定の記録に書く。どれでもなければ消す"
 )
 
