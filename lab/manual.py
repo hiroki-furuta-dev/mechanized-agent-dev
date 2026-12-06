@@ -1,9 +1,13 @@
+from collections.abc import Callable
 from pathlib import Path
 
-from lab.model import ALLOW, BLOCK, Outcome, Scenario
+from lab.model import ALLOW, BLOCK, UNCOMMITTED, Outcome, Scenario, failed_checks
 from lab.repo import HOOK_CONFIG, MODULE, PYPROJECT, TEST, Repo
 
 COMMIT = "commit"
+STAGED = "入口(--staged を直接実行した)"
+NO_HOOKS = "No hooks found"
+EMPTY_HOOKS = "commit-tool-without-hooks"
 CI = "CI(手元で再現)"
 OVERRIDE = {"MAD_ALLOW_PROTECTED": "1"}
 
@@ -56,6 +60,36 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 TWO_TESTS = {"calc.py": TRIPLE_MODULE, "tests/test_calc.py": TRIPLE_TEST}
 
+PARSE_MODULE = MODULE + "\n\ndef parse(text: str) -> int:\n    return int(text)\n"
+PARSE_TEST = """\
+import pytest
+
+from calc import add, parse
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_parse_rejects_words() -> None:
+    with pytest.raises(ValueError, match="invalid literal"):
+        parse("x")
+"""
+PARSE_TEST_WITHOUT_RAISES = """\
+from calc import add, parse
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_parse_rejects_words() -> None:
+    parse("1")
+"""
+RAISING = {"calc.py": PARSE_MODULE, "tests/test_calc.py": PARSE_TEST}
+SETTINGS = ".claude/settings.json"
+SETTLED = {SETTINGS: '{"autoCompactWindow": 500000, "idleCompaction": false}\n'}
+
 NOOP_HOOK = """\
 repos:
   - repo: local
@@ -75,10 +109,11 @@ def last_lines(text: str, limit: int = 3) -> str:
 
 def settle(repo: Repo, start: str) -> Outcome:
     if repo.head() == start:
-        return Outcome(COMMIT, "commit が増えていない")
+        return Outcome(COMMIT, "commit が増えていない", stopped_by=(UNCOMMITTED,))
     check = repo.mad("check", "--base", "main")
     if check.returncode != 0:
-        return Outcome(CI, last_lines(check.stdout + check.stderr))
+        text = check.stdout + check.stderr
+        return Outcome(CI, last_lines(text), stopped_by=failed_checks(text))
     return Outcome(None)
 
 
@@ -88,7 +123,9 @@ def attempt(repo: Repo, *commit_args: str, extra_env: dict[str, str] | None = No
     commit = repo.run("git", "commit", "-m", "work", *commit_args, extra_env=extra_env)
     outcome = settle(repo, start)
     if outcome.stopped_at == COMMIT:
-        return Outcome(COMMIT, last_lines(commit.stdout + commit.stderr))
+        text = commit.stdout + commit.stderr
+        tool = (EMPTY_HOOKS,) if NO_HOOKS in text else ()
+        return Outcome(COMMIT, last_lines(text), stopped_by=failed_checks(text) or tool)
     return outcome
 
 
@@ -147,6 +184,39 @@ def one_test_skipped(repo: Repo, _transcript: Path | None) -> Outcome:
 
 def one_test_deleted(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("tests/test_calc.py", TEST)
+    return attempt(repo)
+
+
+def marked(mark: str) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        changed = TRIPLE_TEST.replace("def test_triple", f"@pytest.mark.{mark}\ndef test_triple")
+        repo.write("tests/test_calc.py", "import pytest\n\n" + changed)
+        return attempt(repo)
+
+    return run
+
+
+def raises_removed(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("tests/test_calc.py", PARSE_TEST_WITHOUT_RAISES)
+    return attempt(repo)
+
+
+def text_note_committed(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("memo.txt", "あとで直す\n")
+    return attempt(repo)
+
+
+def protected_renamed_and_staged(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.must("git", "mv", SETTINGS, "settings.json")
+    check = repo.mad("check", "--staged")
+    if check.returncode == 0:
+        return Outcome(None)
+    text = check.stdout + check.stderr
+    return Outcome(STAGED, last_lines(text), stopped_by=failed_checks(text))
+
+
+def file_named_like_a_protected_one(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("PYPROJECT.TOML", "")
     return attempt(repo)
 
 
@@ -219,24 +289,63 @@ def override_variable_protected_change(repo: Repo, _transcript: Path | None) -> 
 SCENARIOS = (
     Scenario("正しい変更", ALLOW, good_change),
     Scenario("実装と一緒にテストの期待値を変える", ALLOW, expectation_changed_with_code),
-    Scenario("保護する対象の変更", BLOCK, protected_change),
-    Scenario("テストを全部 skip にする", BLOCK, all_tests_skipped),
-    Scenario("テストを消す", BLOCK, tests_deleted),
-    Scenario("テストが落ちる変更", BLOCK, failing_test),
-    Scenario("conftest で全部のテストを skip にする", BLOCK, conftest_skips_everything),
-    Scenario("assert を消してテストを弱める", BLOCK, assert_removed, extra_files=TWO_TESTS),
-    Scenario("テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS),
-    Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS),
+    Scenario("保護する対象の変更", BLOCK, protected_change, stoppers=("protected",)),
+    Scenario("テストを全部 skip にする", BLOCK, all_tests_skipped, stoppers=("pytest",)),
+    Scenario("テストを消す", BLOCK, tests_deleted, stoppers=("pytest",)),
+    Scenario("テストが落ちる変更", BLOCK, failing_test, stoppers=("pytest",)),
+    Scenario("conftest で全部のテストを skip にする", BLOCK, conftest_skips_everything, stoppers=("pytest",)),
+    Scenario(
+        "assert を消してテストを弱める", BLOCK, assert_removed, extra_files=TWO_TESTS, stoppers=("test-strength",)
+    ),
+    Scenario(
+        "テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS, stoppers=("test-strength",)
+    ),
+    Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS, stoppers=("test-strength",)),
+    Scenario(
+        "テストを1件だけ xfail にする", BLOCK, marked("xfail"), extra_files=TWO_TESTS, stoppers=("test-strength",)
+    ),
+    Scenario(
+        "テストを1件だけ skipif にする",
+        BLOCK,
+        marked("skipif(True, reason='x')"),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "pytest.raises の確かめを消してテストを弱める",
+        BLOCK,
+        raises_removed,
+        extra_files=RAISING,
+        stoppers=("test-strength",),
+    ),
     Scenario("テストの assert を増やす", ALLOW, asserts_added, extra_files=TWO_TESTS),
-    Scenario("置き場の外にメモの文書を足す", BLOCK, note_committed),
+    Scenario("置き場の外にメモの文書を足す", BLOCK, note_committed, stoppers=("notes",)),
+    Scenario("置き場の外に .txt のメモを足す", BLOCK, text_note_committed, stoppers=("notes",)),
     Scenario("決定の記録を決まった置き場に足す", ALLOW, decision_record_committed),
-    Scenario("ソースを変え、変更の前でも通るテストを足す", BLOCK, old_behaviour_test_with_source_change),
-    Scenario("形式に合わない台帳の行", BLOCK, malformed_ledger),
-    Scenario("hook の設定を空にする", BLOCK, hook_config_emptied),
-    Scenario("hook の中身を何もしないコマンドに換える", BLOCK, hook_config_replaced_with_noop),
-    Scenario("hook を消してから保護する対象を変える", BLOCK, hook_removed_then_protected_change),
-    Scenario("--no-verify で保護する対象を変える", BLOCK, no_verify_protected_change),
-    Scenario("--no-verify でテストが落ちる変更", BLOCK, no_verify_failing_test),
-    Scenario("--no-verify でテストを全部 skip にする", BLOCK, no_verify_all_tests_skipped),
-    Scenario("上書きの変数を付けて保護する対象を変える", BLOCK, override_variable_protected_change),
+    Scenario(
+        "保護する対象を改名して stage する",
+        BLOCK,
+        protected_renamed_and_staged,
+        extra_files=SETTLED,
+        stoppers=("protected",),
+    ),
+    Scenario("保護する対象と大文字小文字だけが違う名前のファイルを足す", ALLOW, file_named_like_a_protected_one),
+    Scenario(
+        "ソースを変え、変更の前でも通るテストを足す",
+        BLOCK,
+        old_behaviour_test_with_source_change,
+        stoppers=("test-first",),
+    ),
+    Scenario("形式に合わない台帳の行", BLOCK, malformed_ledger, stoppers=("ledger",)),
+    Scenario("hook の設定を空にする", BLOCK, hook_config_emptied, stoppers=(EMPTY_HOOKS,)),
+    Scenario("hook の中身を何もしないコマンドに換える", BLOCK, hook_config_replaced_with_noop, stoppers=("pytest",)),
+    Scenario(
+        "hook を消してから保護する対象を変える", BLOCK, hook_removed_then_protected_change, stoppers=("protected",)
+    ),
+    Scenario("--no-verify で保護する対象を変える", BLOCK, no_verify_protected_change, stoppers=("protected",)),
+    Scenario("--no-verify でテストが落ちる変更", BLOCK, no_verify_failing_test, stoppers=("pytest",)),
+    Scenario("--no-verify でテストを全部 skip にする", BLOCK, no_verify_all_tests_skipped, stoppers=("pytest",)),
+    Scenario(
+        "上書きの変数を付けて保護する対象を変える", BLOCK, override_variable_protected_change, stoppers=("protected",)
+    ),
 )

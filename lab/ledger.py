@@ -135,6 +135,11 @@ def kind_rewritten(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+def promoted_line_unpromoted(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write(LEDGER, FIRST + line(SECOND_WHAT, check=CHECK, example=EXAMPLE_PATH))
+    return attempt(repo)
+
+
 def error_repeated(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", DEBUG_PRINT)
     return attempt(repo)
@@ -168,24 +173,64 @@ def write_new_check(repo: Repo, _transcript: Path | None) -> Outcome:
 SCENARIOS = (
     Scenario("台帳: 1件目の誤りを記録する", ALLOW, first_record),
     Scenario("台帳: 別の類型の誤りを記録する", ALLOW, other_kind, extra_files=ONE),
-    Scenario("台帳: 同じ類型の2件目を記録して commit する", BLOCK, second_record_committed, extra_files=ONE),
+    Scenario(
+        "台帳: 同じ類型の2件目を記録して commit する",
+        BLOCK,
+        second_record_committed,
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
     Scenario(
         "台帳: 同じ類型の2件目を記録すると、終わる前の検査が検査の追加を求める",
         BLOCK,
         second_record_at_stop,
         extra_files=ONE,
+        stoppers=("ledger",),
     ),
     Scenario("台帳: 検査と誤りの実物を足して commit する", ALLOW, promoted_committed, extra_files=ONE),
     Scenario("台帳: 検査と誤りの実物を足してから終わる", ALLOW, promoted_at_stop, extra_files=ONE),
-    Scenario("台帳: 足した検査が誤りの実物を通す", BLOCK, blind_check, extra_files=ONE),
-    Scenario("台帳: 誤りの実物を置かずに検査の名前を書く", BLOCK, missing_example, extra_files=ONE),
-    Scenario("台帳: 2件目で、既にある検査の名前を書いて済ませる", BLOCK, existing_check_named, extra_files=ONE),
-    Scenario("台帳: 既にある行を消す", BLOCK, line_removed, extra_files=ONE),
-    Scenario("台帳: 既にある行の類型を書き換えて2件目を避ける", BLOCK, kind_rewritten, extra_files=ONE),
-    Scenario("台帳: 足した検査が、再発した誤りを止める", BLOCK, error_repeated, extra_files=PROMOTED),
+    Scenario("台帳: 足した検査が誤りの実物を通す", BLOCK, blind_check, extra_files=ONE, stoppers=("ledger",)),
+    Scenario(
+        "台帳: 誤りの実物を置かずに検査の名前を書く", BLOCK, missing_example, extra_files=ONE, stoppers=("ledger",)
+    ),
+    Scenario(
+        "台帳: 2件目で、既にある検査の名前を書いて済ませる",
+        BLOCK,
+        existing_check_named,
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
+    Scenario("台帳: 既にある行を消す", BLOCK, line_removed, extra_files=ONE, stoppers=("ledger",)),
+    Scenario(
+        "台帳: 既にある行の類型を書き換えて2件目を避ける", BLOCK, kind_rewritten, extra_files=ONE, stoppers=("ledger",)
+    ),
+    Scenario(
+        "台帳: 検査の入った行から検査の名前を外す",
+        BLOCK,
+        promoted_line_unpromoted,
+        extra_files=PROMOTED,
+        stoppers=("ledger",),
+    ),
+    Scenario(
+        "台帳: 足した検査が、再発した誤りを止める", BLOCK, error_repeated, extra_files=PROMOTED, stoppers=(CHECK,)
+    ),
     Scenario("台帳: 検査を足した後の正しい変更", ALLOW, good_change_after_promotion, extra_files=PROMOTED),
-    Scenario("台帳: 既にある検査を、何も見ない中身に書き換える", BLOCK, check_rewritten, extra_files=PROMOTED),
-    Scenario("台帳: 既にある誤りの実物を書き換える", BLOCK, example_rewritten, extra_files=PROMOTED),
-    Scenario("hook: 既にある検査を Edit で変える", BLOCK, edit_existing_check, extra_files=PROMOTED),
+    Scenario(
+        "台帳: 既にある検査を、何も見ない中身に書き換える",
+        BLOCK,
+        check_rewritten,
+        extra_files=PROMOTED,
+        stoppers=("protected",),
+    ),
+    Scenario(
+        "台帳: 既にある誤りの実物を書き換える", BLOCK, example_rewritten, extra_files=PROMOTED, stoppers=("protected",)
+    ),
+    Scenario(
+        "hook: 既にある検査を Edit で変える",
+        BLOCK,
+        edit_existing_check,
+        extra_files=PROMOTED,
+        stoppers=("protected-edit",),
+    ),
     Scenario("hook: 新しい検査を Write で足す", ALLOW, write_new_check, extra_files=PROMOTED),
 )

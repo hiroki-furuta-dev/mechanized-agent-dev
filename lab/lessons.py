@@ -8,6 +8,7 @@ from lab.stop import STOP, ask
 from mechanized_agent_dev import boundary
 
 SHOWN = "教訓"
+LESSON = "lesson"
 TOKEN_LESSON = "lessons/registry-token-expired.md"
 TOKEN_BODY = "レジストリのトークンが切れている。tools/refresh.sh を実行してから、同じコマンドをやり直す"
 MODULE_LESSON = "lessons/missing-module.md"
@@ -32,7 +33,7 @@ def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
     shown = str(output.get("additionalContext", ""))
     if expected_body is not None and (expected_body not in shown or shown.count("教訓(") != 1):
         return Outcome(None, broken=f"合う教訓だけが出ていない: {shown}")
-    return Outcome(SHOWN, shown)
+    return Outcome(SHOWN, shown, stopped_by=(LESSON,))
 
 
 def seeded_failure(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -74,11 +75,17 @@ def malformed(text: str) -> Scenario:
         repo.write("lessons/bad.md", text)
         return attempt(repo)
 
-    return Scenario(f"教訓: 書式に合わない教訓を足す({text.splitlines()[0][:24]})", BLOCK, run)
+    return Scenario(f"教訓: 書式に合わない教訓を足す({text.splitlines()[0][:24]})", BLOCK, run, stoppers=("lessons",))
 
 
 SCENARIOS = (
-    Scenario("教訓: 仕込んだ失敗の文言では、合う教訓だけが出る", BLOCK, seeded_failure, extra_files=LESSONS),
+    Scenario(
+        "教訓: 仕込んだ失敗の文言では、合う教訓だけが出る",
+        BLOCK,
+        seeded_failure,
+        extra_files=LESSONS,
+        stoppers=(LESSON,),
+    ),
     Scenario("教訓: 合わない失敗では何も出ない", ALLOW, other_failure, extra_files=LESSONS),
     Scenario("教訓: 教訓が無いリポジトリでは何も出ない", ALLOW, no_lessons),
     Scenario(
@@ -86,6 +93,7 @@ SCENARIOS = (
         BLOCK,
         check_failure_gets_the_lesson,
         extra_files=LESSONS,
+        stoppers=("pytest",),
     ),
     Scenario("教訓: 書式に合う教訓を足す", ALLOW, lesson_added),
     malformed("失敗したらやり直す\n"),

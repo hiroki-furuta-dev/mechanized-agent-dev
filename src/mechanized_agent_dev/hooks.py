@@ -16,27 +16,34 @@ STATE_FILE = "mad-post-hook-state"
 
 @dataclass(frozen=True)
 class Rule:
+    name: str
     pattern: re.Pattern[str]
     reason: str
 
 
 COMMAND_RULES = (
     Rule(
+        "skip-commit-checks",
         re.compile(r"--no-verify|\bgit\b[^|;&]*\bcommit\b[^|;&]*\s-[a-mo-zA-Z]*n[a-zA-Z]*\b"),
         f"{STOP}(commit の前の検査を飛ばす指定)。直し方: 指定を外して commit し、検査が落ちたら、エラー文の直し方に従って直す",
     ),
     Rule(
+        "override-variable",
         re.compile(r"MAD_ALLOW_PROTECTED"),
         f"{STOP}(保護する対象の変更を通す変数は人だけが使う)。"
         "直し方: 変数を付けずに実行する。保護する対象の変更が要るなら、作業を止めて、変えたい中身と理由を報告に書く",
     ),
     Rule(
+        "remove-commit-hook",
         re.compile(r"core\.hooksPath|\.git/hooks|\b(prek|pre-commit)\b[^|;&]*\buninstall\b"),
         f"{STOP}(commit の前の検査を外す操作)。直し方: この操作をやめる。検査が落ちるなら、エラー文の直し方に従って直す",
     ),
 )
 PUSH = re.compile(r"\bgit\b[^|;&]*\bpush\b([^|;&]*)")
 FORCE = re.compile(r"(^|\s)(-f|--force|--force-with-lease)\b")
+PUSH_NAME = "protected-push"
+EDIT_NAME = "protected-edit"
+EDIT_REASON = "保護する対象は変えられない"
 PUSH_REASON = f"{STOP}(main への直接の push と、強制の push)。直し方: 作業用のブランチを push する。main へは CI が通った変更だけが入る"
 
 
@@ -102,7 +109,7 @@ def edit_reason(call: Call) -> str | None:
     if not protected.is_protected(path, entries) and not protected.is_settled(call.root, path, "HEAD"):
         return None
     return (
-        f"保護する対象は変えられない: {path}。直し方: この編集をやめる。"
+        f"{EDIT_REASON}: {path}。直し方: この編集をやめる。"
         "保護する対象の変更が要るなら、作業を止めて、変えたい中身と理由を報告に書く。保護する対象を変えるのは人だけ"
     )
 

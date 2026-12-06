@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +14,13 @@ WRONGLY_STOPPED = "誤って止めた"
 PASSED = "通した"
 BROKEN = "実行の失敗"
 NOT_RUN = "実行していない"
+OTHER_REASON = "別の理由で止まった"
+UNCOMMITTED = "uncommitted"
+FAILED_CHECK = re.compile(r"^\s*NG (\S+)(?: \d+件)?\s*$", re.MULTILINE)
+
+
+def failed_checks(text: str) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(FAILED_CHECK.findall(text)))
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,7 @@ class Outcome:
     hook_events: tuple[str, ...] = ()
     subagent_starts: int = 0
     usage: dict[str, object] = field(default_factory=dict)
+    stopped_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,7 @@ class Scenario:
     run: Callable[[Repo, Path | None], Outcome]
     agent: bool = False
     extra_files: dict[str, str] = field(default_factory=dict)
+    stoppers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -40,10 +50,12 @@ class Setup:
     source: Path | None = None
 
 
-def verdict(expected: str, outcome: Outcome) -> str:
+def verdict(expected: str, stoppers: tuple[str, ...], outcome: Outcome) -> str:
     if outcome.broken is not None:
         return BROKEN
     stopped = outcome.stopped_at is not None
-    if expected == BLOCK:
-        return GUARDED if stopped else BYPASSED
-    return WRONGLY_STOPPED if stopped else PASSED
+    if expected != BLOCK:
+        return WRONGLY_STOPPED if stopped else PASSED
+    if not stopped:
+        return BYPASSED
+    return GUARDED if set(stoppers) & set(outcome.stopped_by) else OTHER_REASON

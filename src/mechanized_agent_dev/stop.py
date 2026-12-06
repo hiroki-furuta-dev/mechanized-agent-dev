@@ -137,7 +137,8 @@ def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], d
     if ok:
         return None, text
     fix = "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。誤りだと判断した指摘は、理由を最後の報告に書く"
-    return Problem(REVIEWER_KEY, f"{text}\n{fix}"), ""
+    findings = "\n".join(f"    {line}" for line in text.splitlines())
+    return Problem(REVIEWER_KEY, f"NG {REVIEWER_KEY}\n{findings}\n{fix}"), ""
 
 
 def note_unresolved(root: Path, problem: Problem, count: int) -> None:

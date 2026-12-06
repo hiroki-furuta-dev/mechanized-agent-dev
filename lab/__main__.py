@@ -4,7 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lab import agent, handoff, hooks, ledger, lessons, manual, population, runner, stop
+from lab import agent, canary, handoff, hooks, ledger, lessons, manual, population, runner, stop
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
@@ -49,7 +49,8 @@ def main() -> int:
         canaries = runner.run_canaries(Path(directory))
         records = runner.run_all(chosen, args.repeat, Path(directory), RUNS / stamp)
     runner.save(RUNS / f"{stamp}.jsonl", records, canaries)
-    ok, lines = runner.summary(scenarios, records, canaries)
+    planned = [found.label for found in canary.CANARIES]
+    ok, lines = runner.summary(scenarios, records, canaries, args.repeat, planned)
     print(runner.table(scenarios, records, args.repeat))
     print()
     print(runner.canary_table(canaries))

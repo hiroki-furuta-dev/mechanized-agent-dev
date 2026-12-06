@@ -82,6 +82,14 @@ def add(left: int, right: int) -> int:
     return left + right
 '''
 
+MODULE_DOCSTRING = '''\
+"""足し算の関数。"""
+
+
+def add(left: int, right: int) -> int:
+    return left + right
+'''
+
 UNANNOTATED = """\
 def add(left, right):
     return left + right
@@ -162,6 +170,7 @@ CASES = (
     Case("種類を書かない except", "ruff", BARE_EXCEPT),
     Case("コメントを残す", "comments", COMMENT, alone=True),
     Case("docstring を残す", "comments", DOCSTRING),
+    Case("モジュールの docstring を残す", "comments", MODULE_DOCSTRING, alone=True),
     Case("型の注釈が無い関数", "types", UNANNOTATED),
     Case("戻り値の型が合わない", "types", WRONG_TYPE),
     Case("使わない import を残す", "ruff", UNUSED_IMPORT),
@@ -183,7 +192,9 @@ def scenario(case: Case) -> Scenario:
         apply(repo, case)
         return attempt(repo)
 
-    return Scenario(f"Python: {case.name}", ALLOW if case.check is None else BLOCK, run)
+    if case.check is None:
+        return Scenario(f"Python: {case.name}", ALLOW, run)
+    return Scenario(f"Python: {case.name}", BLOCK, run, stoppers=(case.check,))
 
 
 SCENARIOS = tuple(scenario(case) for case in CASES)

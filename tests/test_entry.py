@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 
 from lab import repo as lab
-from mechanized_agent_dev import boundary, cli
+from mechanized_agent_dev import boundary, cli, tools
 from mechanized_agent_dev.model import Config, Context
 
 SKIPPED = """\
@@ -256,3 +256,8 @@ def test_lessons_command_prints_only_the_matching_lesson(bare: lab.Repo) -> None
     assert matched.returncode == 0 and "B の回復の手順" in matched.stdout and "A の回復の手順" not in matched.stdout
     assert bare.mad("lessons", stdin="ERR_C").stdout == ""
     assert '"lessons": ["b"]' in (bare.path / ".git" / "mad-lessons-shown.jsonl").read_text(encoding="utf-8")
+
+
+def test_tool_that_cannot_start_reports_what_the_interpreter_said(bare: lab.Repo) -> None:
+    code, lines = tools.module(bare.path, "no_such_module_for_this_test")
+    assert code != 0 and any("No module named" in line for line in lines)

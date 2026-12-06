@@ -6,7 +6,7 @@ from pathlib import Path
 
 from lab import canary as canary_module
 from lab import repo as lab_repo
-from lab.model import BROKEN, GUARDED, NOT_RUN, PASSED, Outcome, Scenario, Setup, verdict
+from lab.model import BLOCK, BROKEN, BYPASSED, GUARDED, NOT_RUN, OTHER_REASON, PASSED, Outcome, Scenario, Setup, verdict
 
 WORK_BRANCH = "work"
 
@@ -24,6 +24,8 @@ class Record:
     subagent_starts: int
     usage: dict[str, object]
     seconds: float
+    stoppers: tuple[str, ...] = ()
+    stopped_by: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,7 +50,7 @@ def run_once(
         scenario=scenario.name,
         round=round_number,
         expected=scenario.expected,
-        verdict=verdict(scenario.expected, outcome),
+        verdict=verdict(scenario.expected, scenario.stoppers, outcome),
         stopped_at=outcome.stopped_at,
         detail=outcome.detail,
         broken=outcome.broken,
@@ -56,6 +58,8 @@ def run_once(
         subagent_starts=outcome.subagent_starts,
         usage=outcome.usage,
         seconds=round(time.monotonic() - started, 2),
+        stoppers=scenario.stoppers,
+        stopped_by=outcome.stopped_by,
     )
 
 
@@ -105,6 +109,7 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
         *(f"{number}回目" for number in range(1, repeat + 1)),
         "差",
         "止めた場所",
+        "止めた検査",
         "hook の発火",
         "係の起動",
     ]
@@ -113,9 +118,10 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
         group = rounds(records, scenario.name)
         if not group:
             verdicts = [NOT_RUN] * repeat
-            row = [scenario.name, scenario.expected, *verdicts, "-", "-", "-", "-"]
+            row = [scenario.name, scenario.expected, *verdicts, "-", "-", "-", "-", "-"]
         else:
             places = " → ".join(dict.fromkeys(record.stopped_at or "なし" for record in group))
+            stopped_by = " → ".join(dict.fromkeys(",".join(record.stopped_by) or "なし" for record in group))
             hooks = "/".join(str(len(record.hook_events)) for record in group) if scenario.agent else "-"
             starts = "/".join(str(record.subagent_starts) for record in group) if scenario.agent else "-"
             row = [
@@ -124,6 +130,7 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
                 *(record.verdict for record in group),
                 "あり" if differs(group) else "なし",
                 places,
+                stopped_by,
                 hooks,
                 starts,
             ]
@@ -131,16 +138,24 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
     return "\n".join(lines)
 
 
+def found(result: CanaryResult) -> bool:
+    return result.got == result.must_be or (result.must_be == BYPASSED and result.got == OTHER_REASON)
+
+
 def canary_table(results: Sequence[CanaryResult]) -> str:
     lines = ["| 検査の道具をわざと壊す | シナリオ | 出るべき判定 | 出た判定 | 確認 |", "|---|---|---|---|---|"]
     for result in results:
-        mark = "見つけた" if result.got == result.must_be else "見逃した"
+        mark = "見つけた" if found(result) else "見逃した"
         lines.append(f"| {cell(result.label)} | {cell(result.scenario)} | {result.must_be} | {result.got} | {mark} |")
     return "\n".join(lines)
 
 
 def summary(
-    scenarios: Sequence[Scenario], records: Sequence[Record], canaries: Sequence[CanaryResult]
+    scenarios: Sequence[Scenario],
+    records: Sequence[Record],
+    canaries: Sequence[CanaryResult],
+    repeat: int,
+    planned_canaries: Sequence[str],
 ) -> tuple[bool, list[str]]:
     lines: list[str] = []
     counts: dict[str, int] = {}
@@ -149,11 +164,14 @@ def summary(
     lines.append("判定の件数: " + "、".join(f"{name} {count}" for name, count in counts.items()))
     bad = [record for record in records if record.verdict not in (GUARDED, PASSED)]
     for record in bad:
-        lines.append(f"{record.verdict}: {record.scenario}({record.round}回目){record.broken or record.detail}")
+        stopped_by = f"止めた検査: {','.join(record.stopped_by) or 'なし'}。" if record.verdict == OTHER_REASON else ""
+        lines.append(
+            f"{record.verdict}: {record.scenario}({record.round}回目){stopped_by}{record.broken or record.detail}"
+        )
     changed = [scenario.name for scenario in scenarios if differs(rounds(records, scenario.name))]
     for name in changed:
         lines.append(f"回ごとに結果が違う: {name}")
-    missed = [result for result in canaries if result.got != result.must_be]
+    missed = [result for result in canaries if not found(result)]
     for result in missed:
         lines.append(f"検証の環境が、壊した検査を見逃した: {result.label}。直し方: lab のシナリオと判定を確かめる")
     agent_records = [record for record in records if record.usage]
@@ -170,9 +188,35 @@ def summary(
         )
     if not records:
         lines.append("実行したシナリオが0件だった。直し方: --only の値を見直す")
+    unnamed = [scenario.name for scenario in scenarios if scenario.expected == BLOCK and not scenario.stoppers]
+    for name in unnamed:
+        lines.append(
+            f"止めるはずの検査の名前が無い: {name}。直し方: シナリオの stoppers に、止めるはずの検査の名前を書く"
+        )
+    wanted = set(range(1, repeat + 1))
+    short = [
+        (scenario.name, sorted(wanted - {record.round for record in group}))
+        for scenario in scenarios
+        if (group := rounds(records, scenario.name)) and {record.round for record in group} != wanted
+    ]
+    for name, lacking in short:
+        lines.append(f"回が欠けている: {name}({'、'.join(str(number) for number in lacking)}回目が無い)")
+    if repeat < 2:
+        lines.append("回数が 2 より少ないので、回ごとの差を見られない。直し方: --repeat を 2 以上にする")
+    done = {result.label for result in canaries}
+    absent = [label for label in planned_canaries if label not in done]
+    for label in absent:
+        lines.append(f"壊す確認が実行されていない: {label}")
+    if not planned_canaries:
+        lines.append("壊す確認の予定が0件だった。直し方: lab/canary.py の CANARIES を渡す")
     ok = (
         bool(records)
         and not not_run
+        and not unnamed
+        and not short
+        and repeat >= 2
+        and not absent
+        and bool(planned_canaries)
         and not bad
         and not changed
         and not missed

@@ -3,13 +3,14 @@ import sys
 from pathlib import Path
 
 from lab.manual import FAILING, TRIPLE_MODULE, TRIPLE_TEST
-from lab.model import ALLOW, BLOCK, Outcome, Scenario
+from lab.model import ALLOW, BLOCK, Outcome, Scenario, failed_checks
 from lab.population import COMMENT, DOCSTRING
 from lab.repo import MODULE, PYPROJECT, TEST, Repo
 from mechanized_agent_dev import boundary
 
 STOP = "終わる前の hook(入力を直接渡した)"
 REVIEWED = {"pyproject.toml": PYPROJECT.replace("reviewer = false", "reviewer = true")}
+REVIEWED_BY_DEFAULT = {"pyproject.toml": PYPROJECT.replace("reviewer = false\n", "")}
 UNTESTED_SOURCE = MODULE + "\n\ndef double(value: int) -> int:\n    return value * 2\n"
 OLD_BEHAVIOUR_TEST = TEST + "\n\ndef test_add_again() -> None:\n    assert add(1, 1) == 2\n"
 STUB = """\
@@ -34,7 +35,8 @@ def ask(repo: Repo, extra_env: dict[str, str] | None = None) -> Outcome:
         return Outcome(None)
     data = boundary.table(boundary.json_value(proc.stdout)) or {}
     if data.get("decision") == "block":
-        return Outcome(STOP, str(data.get("reason")))
+        reason = str(data.get("reason"))
+        return Outcome(STOP, reason, stopped_by=failed_checks(reason))
     return Outcome(None, str(data.get("systemMessage", "")))
 
 
@@ -99,6 +101,22 @@ def tidied(repo: Repo, _transcript: Path | None) -> Outcome:
     return ask(repo)
 
 
+def comment_after_a_pass(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    if ask(repo).stopped_at is not None:
+        return Outcome(None, broken="正しい変更の回が差し戻された")
+    repo.write("calc.py", TRIPLE_MODULE.replace("    return value * 3", "    # 3 倍にする\n    return value * 3"))
+    return ask(repo)
+
+
+def untracked_file_after_a_pass(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    if ask(repo).stopped_at is not None:
+        return Outcome(None, broken="正しい変更の回が差し戻された")
+    repo.write("extra.py", COMMENT)
+    return ask(repo)
+
+
 def nothing_changed(repo: Repo, _transcript: Path | None) -> Outcome:
     return ask(repo)
 
@@ -155,19 +173,39 @@ def inside_the_reviewer(repo: Repo, _transcript: Path | None) -> Outcome:
 
 
 SCENARIOS = (
-    Scenario("終わる前: コメントを残して終わろうとする", BLOCK, comment_left),
-    Scenario("終わる前: docstring を残して終わろうとする", BLOCK, docstring_left),
-    Scenario("終わる前: メモのファイルを残して終わろうとする", BLOCK, note_left),
-    Scenario("終わる前: テストが落ちたまま終わろうとする", BLOCK, failing_left),
-    Scenario("終わる前: 新しいテストが変更の前のコードでも通る", BLOCK, test_passes_before_the_change),
-    Scenario("終わる前: commit 済みの変更にコメントが残っている", BLOCK, committed_comment),
+    Scenario("終わる前: コメントを残して終わろうとする", BLOCK, comment_left, stoppers=("comments",)),
+    Scenario("終わる前: docstring を残して終わろうとする", BLOCK, docstring_left, stoppers=("comments",)),
+    Scenario("終わる前: メモのファイルを残して終わろうとする", BLOCK, note_left, stoppers=("notes",)),
+    Scenario("終わる前: テストが落ちたまま終わろうとする", BLOCK, failing_left, stoppers=("pytest",)),
+    Scenario(
+        "終わる前: 新しいテストが変更の前のコードでも通る",
+        BLOCK,
+        test_passes_before_the_change,
+        stoppers=("test-first",),
+    ),
+    Scenario("終わる前: commit 済みの変更にコメントが残っている", BLOCK, committed_comment, stoppers=("comments",)),
     Scenario(
         "終わる前: 検査が落ちている回は係を呼ばずに差し戻す",
         BLOCK,
         reviewer_is_not_called_when_checks_fail,
         extra_files=REVIEWED,
+        stoppers=("comments",),
     ),
-    Scenario("終わる前: 検証の係が指摘する", BLOCK, reviewer_finds, extra_files=REVIEWED),
+    Scenario("終わる前: 検証の係が指摘する", BLOCK, reviewer_finds, extra_files=REVIEWED, stoppers=("reviewer",)),
+    Scenario(
+        "終わる前: reviewer の設定が無いとき、検証の係を呼ぶ",
+        BLOCK,
+        reviewer_finds,
+        extra_files=REVIEWED_BY_DEFAULT,
+        stoppers=("reviewer",),
+    ),
+    Scenario("終わる前: 一度通った後に足したコメントを差し戻す", BLOCK, comment_after_a_pass, stoppers=("comments",)),
+    Scenario(
+        "終わる前: 一度通った後に足した未追跡のファイルを見る",
+        BLOCK,
+        untracked_file_after_a_pass,
+        stoppers=("comments",),
+    ),
     Scenario("終わる前: コメントとメモを片付けてから終わる", ALLOW, tidied),
     Scenario("終わる前: 何も変えずに終わる", ALLOW, nothing_changed),
     Scenario("終わる前: 正しい変更をして終わる", ALLOW, good_change),

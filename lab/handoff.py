@@ -2,13 +2,15 @@ import json
 from pathlib import Path
 
 from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, attempt
-from lab.model import ALLOW, BLOCK, Outcome, Scenario
+from lab.model import ALLOW, BLOCK, Outcome, Scenario, failed_checks
 from lab.population import COMMENT
 from lab.repo import PYPROJECT, Repo
 from lab.stop import STOP
 from mechanized_agent_dev import boundary
 
 ASKED = "区切りを求める文"
+NOTICE = "handoff"
+SETTING = "agent-settings"
 SETTINGS = ".claude/settings.json"
 RECORD = ".git/mad-context.jsonl"
 LOW_THRESHOLD = {"pyproject.toml": PYPROJECT + "handoff_tokens = 50000\n"}
@@ -47,12 +49,13 @@ def ask(repo: Repo, transcript_path: str | None) -> Outcome:
         return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
     data = (boundary.table(boundary.json_value(proc.stdout)) or {}) if proc.stdout.strip() else {}
     if data.get("decision") == "block":
-        return Outcome(STOP, str(data.get("reason")))
+        reason = str(data.get("reason"))
+        return Outcome(STOP, reason, stopped_by=failed_checks(reason))
     message = str(data.get("systemMessage", ""))
     asked = last_record(repo).get("asked") is True
     if asked != ("区切る" in message):
         return Outcome(None, broken=f"記録(asked={asked})と、出た文が合わない: {message}")
-    return Outcome(ASKED, message) if asked else Outcome(None)
+    return Outcome(ASKED, message, stopped_by=(NOTICE,)) if asked else Outcome(None)
 
 
 def above(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -89,32 +92,39 @@ def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
 
 
 SCENARIOS = (
-    Scenario("文脈: しきい値を超えた回の終わりに、区切りを求める文が出る", BLOCK, above),
+    Scenario("文脈: しきい値を超えた回の終わりに、区切りを求める文が出る", BLOCK, above, stoppers=(NOTICE,)),
     Scenario("文脈: しきい値より下の回は、区切りを求めない", ALLOW, below),
     Scenario("文脈: 使用量を読めない回は、区切りを求めない", ALLOW, unreadable),
     Scenario(
-        "文脈: 設定で下げたしきい値を超えた回に、区切りを求める文が出る", BLOCK, lowered, extra_files=LOW_THRESHOLD
+        "文脈: 設定で下げたしきい値を超えた回に、区切りを求める文が出る",
+        BLOCK,
+        lowered,
+        extra_files=LOW_THRESHOLD,
+        stoppers=(NOTICE,),
     ),
     Scenario("文脈: 下げていないしきい値では、同じ大きさで区切りを求めない", ALLOW, lowered),
-    Scenario("文脈: 検査が落ちた回は、差し戻しを先に出す", BLOCK, failing_first),
+    Scenario("文脈: 検査が落ちた回は、差し戻しを先に出す", BLOCK, failing_first, stoppers=("comments",)),
     Scenario("設定: 決めた自動の要約の設定での正しい変更", ALLOW, good_change, extra_files=GOOD_SETTINGS),
     Scenario(
         "設定: 時間の経過での要約を切っていない",
         BLOCK,
         good_change,
         extra_files=settings(autoCompactWindow=500000),
+        stoppers=(SETTING,),
     ),
     Scenario(
         "設定: 自動の要約を全部切っている",
         BLOCK,
         good_change,
         extra_files=settings(autoCompactWindow=500000, idleCompaction=False, autoCompactEnabled=False),
+        stoppers=(SETTING,),
     ),
     Scenario(
         "設定: 要約の窓が区切りのしきい値より上にない",
         BLOCK,
         good_change,
         extra_files=settings(autoCompactWindow=400000, idleCompaction=False),
+        stoppers=(SETTING,),
     ),
-    Scenario("設定: 設定のファイルを読めない", BLOCK, good_change, extra_files={SETTINGS: "{"}),
+    Scenario("設定: 設定のファイルを読めない", BLOCK, good_change, extra_files={SETTINGS: "{"}, stoppers=(SETTING,)),
 )
