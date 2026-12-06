@@ -262,3 +262,13 @@ def test_lessons_command_prints_only_the_matching_lesson(bare: lab.Repo) -> None
 def test_tool_that_cannot_start_reports_what_the_interpreter_said(bare: lab.Repo) -> None:
     code, lines = tools.module(bare.path, "no_such_module_for_this_test")
     assert code != 0 and any("No module named" in line for line in lines)
+
+
+def test_ledger_add_shows_the_recorded_kinds_and_asks_to_reuse_a_name(bare: lab.Repo) -> None:
+    first = bare.mad("ledger", "add", "debug-print", "print が残った")
+    assert first.returncode == 0 and "記録済みのほかの類型" not in first.stdout
+    second = bare.mad("ledger", "add", "leftover-print", "print がまた残った")
+    assert "記録済みのほかの類型: debug-print(1件)" in second.stdout
+    assert "同じ名前を使う" in second.stdout and "直し方" in second.stdout
+    third = bare.mad("ledger", "add", "debug-print", "print が残った")
+    assert "leftover-print(1件)" in third.stdout and "同じ名前を使う" not in third.stdout

@@ -140,8 +140,18 @@ def ledger_add(root: Path, kind: str | None, what: str | None) -> int:
     entry = {"date": datetime.date.today().isoformat(), "kind": kind, "what": what.strip(), "check": None}
     separator = "" if not before or before.endswith("\n") else "\n"
     path.write_text(f"{before}{separator}{json.dumps(entry, ensure_ascii=False)}\n", encoding="utf-8")
-    same = [found for found in ledger_entries(root) if found.kind == kind]
+    entries = ledger_entries(root)
+    same = [found for found in entries if found.kind == kind]
+    others = dict.fromkeys(found.kind for found in entries if found.kind != kind)
     print(f"記録した: {kind}(この類型は {len(same)} 件)")
+    if others:
+        counts = "、".join(f"{name}({sum(1 for found in entries if found.kind == name)}件)" for name in others)
+        print(f"記録済みのほかの類型: {counts}")
+    if others and len(same) == 1:
+        print(
+            f"{kind} は新しい類型として記録した。上の類型のどれかと同じ誤りなら、同じ名前を使う。"
+            f"直し方: {ledger.LEDGER_FILE} の最後の行の kind を、その名前に書き換える(commit の前の行は直せる)"
+        )
     if len(same) >= ledger.PROMOTE_AT and all(found.check is None for found in same):
         print(f"同じ類型が {len(same)} 件になった。{ledger.HOW_TO_PROMOTE}")
     return 0

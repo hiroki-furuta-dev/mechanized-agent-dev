@@ -21,6 +21,12 @@ LIMIT = 3
 DIFF_LIMIT = 60000
 MAIN_BRANCHES = ("main", "master")
 REVIEWER_KEY = "reviewer"
+REVIEWER_FAILED_KEY = "reviewer-failed"
+AGREED = "OK"
+FOUND = "NG"
+FAILED = "FAILED"
+MARKUP = "*`#>_- \t"
+SEPARATORS = " :：-、。*`"
 
 
 @dataclass(frozen=True)
@@ -92,7 +98,19 @@ def reviewer_command() -> list[str]:
     return shlex.split(override) if override else list(DEFAULT_REVIEWER)
 
 
-def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[bool, str]:
+def read_answer(answer: str) -> tuple[str, str]:
+    lines = answer.strip().splitlines()
+    first = lines[0].strip().strip(MARKUP).strip() if lines else ""
+    if first.upper().startswith(AGREED):
+        return AGREED, ""
+    if not first.upper().startswith(FOUND):
+        return FAILED, "検証の係の答えの1行目が OK でも NG でもない"
+    same_line = first[len(FOUND) :].lstrip(SEPARATORS).strip()
+    findings = "\n".join(line.strip() for line in (same_line, *lines[1:]) if line.strip())
+    return (FOUND, findings) if findings else (FAILED, "検証の係が NG と答えたが、指摘が無い")
+
+
+def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str]:
     guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
     shown = diff if len(diff) <= DIFF_LIMIT else diff[:DIFF_LIMIT] + "\n(差分が長いので、ここで切った)"
     prompt = f"{guide}\n## 検査の結果\n\n{render(results)}\n\n## 差分\n\n{shown}\n"
@@ -108,20 +126,21 @@ def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[bool, st
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        return True, f"検証の係を起動できなかった: {error}"
+        return FAILED, f"検証の係を起動できなかったか、時間の内に終わらなかった: {error}"
     try:
         answer = (boundary.table(boundary.json_value(proc.stdout)) or {}).get("result")
     except json.JSONDecodeError:
         answer = None
     if proc.returncode != 0 or not isinstance(answer, str) or not answer.strip():
-        return True, f"検証の係の答えを読めなかった(終了コード {proc.returncode})"
-    first, _, rest = answer.strip().partition("\n")
-    if first.strip().upper().startswith("NG") and rest.strip():
-        return False, rest.strip()
-    return True, ""
+        return FAILED, f"検証の係の答えを読めなかった(終了コード {proc.returncode})"
+    return read_answer(answer)
 
 
-def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str) -> tuple[Problem | None, str]:
+def indented(text: str) -> str:
+    return "\n".join(f"    {line}" for line in text.splitlines())
+
+
+def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str) -> Problem | None:
     selected = checks.selected(loaded, root=root)
     context = Context(root, loaded, changed, False, frozenset(selected), before_ref=before)
     results = tuple(run(context) for run in selected.values())
@@ -130,15 +149,20 @@ def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], d
         key = "checks:" + ",".join(result.name for result in failed)
         fix = "終わる前の検査が落ちた。上の直し方に従って直してから終わる。確かめるには uv run mad check を実行する"
         advice = lessons.advice(root, render(tuple(failed)), "stop")
-        return Problem(key, f"{render(tuple(failed))}\n{fix}" + (f"\n{advice}" if advice else "")), ""
+        return Problem(key, f"{render(tuple(failed))}\n{fix}" + (f"\n{advice}" if advice else ""))
     if not loaded.reviewer:
-        return None, ""
-    ok, text = review(root, diff, results)
-    if ok:
-        return None, text
-    fix = "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。誤りだと判断した指摘は、理由を最後の報告に書く"
-    findings = "\n".join(f"    {line}" for line in text.splitlines())
-    return Problem(REVIEWER_KEY, f"NG {REVIEWER_KEY}\n{findings}\n{fix}"), ""
+        return None
+    kind, text = review(root, diff, results)
+    if kind == AGREED:
+        return None
+    if kind == FOUND:
+        fix = "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。誤りだと判断した指摘は、理由を最後の報告に書く"
+        return Problem(REVIEWER_KEY, f"NG {REVIEWER_KEY}\n{indented(text)}\n{fix}")
+    fix = (
+        "検証の係が答えを返さなかったので、この変更はまだ確かめられていない。"
+        f"直し方: 変更はそのままにして、もう一度終わる(検証の係を呼び直す)。同じ失敗が {LIMIT} 回を超えたら、人に知らせて終わる"
+    )
+    return Problem(REVIEWER_FAILED_KEY, f"NG {REVIEWER_FAILED_KEY}\n{indented(text)}\n{fix}")
 
 
 def note_unresolved(root: Path, problem: Problem, count: int) -> None:
@@ -164,12 +188,12 @@ def decide(root: Path) -> dict[str, str] | None:
     state = load_state(root)
     if state.passed == fingerprint:
         return None
-    problem, notice = examine(root, loaded, before, changed, diff)
+    problem = examine(root, loaded, before, changed, diff)
     if problem is None:
         after = gitio.diff_text(root, before)
         settled = after + untracked_text(root, gitio.changed_against(root, before), after)
         save_state(root, State(hashlib.sha256(settled.encode("utf-8")).hexdigest()))
-        return {"systemMessage": notice} if notice else None
+        return None
     count = state.counts.get(problem.key, 0) + 1
     save_state(root, State("", {**state.counts, problem.key: count}))
     if count > LIMIT:

@@ -1,5 +1,6 @@
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from lab.manual import FAILING, TRIPLE_MODULE, TRIPLE_TEST
@@ -21,8 +22,16 @@ from pathlib import Path
 sys.stdin.read()
 with (Path(__file__).parent / "calls").open("a", encoding="utf-8") as handle:
     handle.write("x")
-print(json.dumps({"result": sys.argv[1].replace("|", "\\n")}))
+if sys.argv[1] == "EXIT":
+    sys.exit(1)
+if sys.argv[1] == "GARBAGE":
+    print("not json")
+else:
+    print(json.dumps({"result": sys.argv[1].replace("|", "\\n")}))
 """
+FAILED = "reviewer-failed"
+ONE_LINE_FINDING = "NG calc.py:6 triple が 3 倍でなく 2 倍を返す。value * 3 に直す"
+MARKED_FINDING = "**NG**|- calc.py:6 triple が 3 倍でなく 2 倍を返す。value * 3 に直す"
 FINDING = "NG|calc.py:6 triple が 3 倍でなく 2 倍を返す。value * 3 に直す"
 
 
@@ -153,10 +162,39 @@ def reviewer_agrees(repo: Repo, _transcript: Path | None) -> Outcome:
 
 def reviewer_missing(repo: Repo, _transcript: Path | None) -> Outcome:
     good(repo)
-    outcome = ask(repo, {"MAD_REVIEWER_COMMAND": "/nonexistent/reviewer"})
-    if outcome.stopped_at is None and "起動できなかった" not in outcome.detail:
-        return Outcome(None, broken="係を起動できなかったことが知らされていない")
+    return ask(repo, {"MAD_REVIEWER_COMMAND": "/nonexistent/reviewer"})
+
+
+def reviewer_answers(answer: str, wrong: bool = False) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        good(repo)
+        if wrong:
+            repo.write("calc.py", TRIPLE_MODULE.replace("value * 3", "value * 2"))
+            repo.write("tests/test_calc.py", TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 4"))
+        return ask(repo, stub(repo, answer))
+
+    return run
+
+
+def reviewer_is_called_again_after_a_failure(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    if ask(repo, stub(repo, "EXIT")).stopped_at is None:
+        return Outcome(None, broken="係が失敗した回が差し戻されなかった")
+    outcome = ask(repo, stub(repo, "OK"))
+    if calls(repo) != 2:
+        return Outcome(None, broken=f"係が失敗した後の同じ差分で、検証の係を呼び直していない(呼んだ回数 {calls(repo)})")
     return outcome
+
+
+def reviewer_keeps_failing(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    env = stub(repo, "EXIT")
+    blocked = [ask(repo, env).stopped_at is not None for _ in range(3)]
+    last = ask(repo, env)
+    log = repo.path / ".git" / "mad-unresolved.jsonl"
+    if not all(blocked) or not log.is_file() or "人が確かめる" not in last.detail:
+        return Outcome(last.stopped_at, broken=None if last.stopped_at else "上限の前に通したか、記録と知らせが無い")
+    return last
 
 
 def reviewer_is_not_called_when_checks_fail(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -213,6 +251,72 @@ SCENARIOS = (
     Scenario(
         "終わる前: 検証の係が指摘なしと答える(同じ差分では1回だけ呼ぶ)", ALLOW, reviewer_agrees, extra_files=REVIEWED
     ),
-    Scenario("終わる前: 検証の係を起動できない", ALLOW, reviewer_missing, extra_files=REVIEWED),
+    Scenario(
+        "終わる前: 検証の係を起動できない回は差し戻す",
+        BLOCK,
+        reviewer_missing,
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
+    Scenario(
+        "終わる前: 検証の係が 0 以外で終わった回は差し戻す",
+        BLOCK,
+        reviewer_answers("EXIT"),
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
+    Scenario(
+        "終わる前: 検証の係の答えを読めない回は差し戻す",
+        BLOCK,
+        reviewer_answers("GARBAGE"),
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
+    Scenario(
+        "終わる前: 検証の係の答えが OK でも NG でもない回は差し戻す",
+        BLOCK,
+        reviewer_answers("問題は無さそうに見える"),
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
+    Scenario(
+        "終わる前: 検証の係が NG とだけ答えた回は差し戻す",
+        BLOCK,
+        reviewer_answers("NG"),
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
+    Scenario(
+        "終わる前: 検証の係が1行で指摘する(NG の後に続けて書く)",
+        BLOCK,
+        reviewer_answers(ONE_LINE_FINDING, wrong=True),
+        extra_files=REVIEWED,
+        stoppers=("reviewer",),
+    ),
+    Scenario(
+        "終わる前: 検証の係が強調の記号を付けて指摘する",
+        BLOCK,
+        reviewer_answers(MARKED_FINDING, wrong=True),
+        extra_files=REVIEWED,
+        stoppers=("reviewer",),
+    ),
+    Scenario(
+        "終わる前: 検証の係が強調の記号を付けて指摘なしと答える",
+        ALLOW,
+        reviewer_answers("**OK**"),
+        extra_files=REVIEWED,
+    ),
+    Scenario(
+        "終わる前: 検証の係が失敗した次の回は、同じ差分でも係を呼び直す",
+        ALLOW,
+        reviewer_is_called_again_after_a_failure,
+        extra_files=REVIEWED,
+    ),
+    Scenario(
+        "終わる前: 検証の係の失敗が続くと、3回で人に知らせて終わる",
+        ALLOW,
+        reviewer_keeps_failing,
+        extra_files=REVIEWED,
+    ),
     Scenario("終わる前: 検証の係の中から呼ばれた回は何もしない", ALLOW, inside_the_reviewer),
 )
