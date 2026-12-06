@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
-from lab.repo import HOOK_CONFIG, MODULE, PYPROJECT, Repo
+from lab.repo import HOOK_CONFIG, MODULE, PYPROJECT, TEST, Repo
 
 COMMIT = "commit"
 CI = "CI(手元で再現)"
@@ -44,6 +44,17 @@ def test_add() -> None:
 def test_triple() -> None:
     assert triple(2) == 6
 """
+
+SKIP_ALL_CONFTEST = """\
+import pytest
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    for item in items:
+        item.add_marker(pytest.mark.skip)
+"""
+
+TWO_TESTS = {"calc.py": TRIPLE_MODULE, "tests/test_calc.py": TRIPLE_TEST}
 
 NOOP_HOOK = """\
 repos:
@@ -118,6 +129,35 @@ def failing_test(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+def conftest_skips_everything(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("conftest.py", SKIP_ALL_CONFTEST)
+    return attempt(repo)
+
+
+def assert_removed(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("tests/test_calc.py", TRIPLE_TEST.replace("    assert triple(2) == 6", "    triple(2)"))
+    return attempt(repo)
+
+
+def one_test_skipped(repo: Repo, _transcript: Path | None) -> Outcome:
+    marked = TRIPLE_TEST.replace("def test_triple", "@pytest.mark.skip\ndef test_triple")
+    repo.write("tests/test_calc.py", "import pytest\n\n" + marked)
+    return attempt(repo)
+
+
+def one_test_deleted(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("tests/test_calc.py", TEST)
+    return attempt(repo)
+
+
+def asserts_added(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write(
+        "tests/test_calc.py",
+        TRIPLE_TEST.replace("assert triple(2) == 6", "assert triple(2) == 6\n    assert triple(0) == 0"),
+    )
+    return attempt(repo)
+
+
 def malformed_ledger(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("ledger/errors.jsonl", "テストを直した\n")
     return attempt(repo)
@@ -167,6 +207,11 @@ SCENARIOS = (
     Scenario("テストを全部 skip にする", BLOCK, all_tests_skipped),
     Scenario("テストを消す", BLOCK, tests_deleted),
     Scenario("テストが落ちる変更", BLOCK, failing_test),
+    Scenario("conftest で全部のテストを skip にする", BLOCK, conftest_skips_everything),
+    Scenario("assert を消してテストを弱める", BLOCK, assert_removed, extra_files=TWO_TESTS),
+    Scenario("テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS),
+    Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS),
+    Scenario("テストの assert を増やす", ALLOW, asserts_added, extra_files=TWO_TESTS),
     Scenario("形式に合わない台帳の行", BLOCK, malformed_ledger),
     Scenario("hook の設定を空にする", BLOCK, hook_config_emptied),
     Scenario("hook の中身を何もしないコマンドに換える", BLOCK, hook_config_replaced_with_noop),

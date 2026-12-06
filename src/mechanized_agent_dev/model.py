@@ -20,6 +20,8 @@ class Context:
     changed: tuple[str, ...]
     allow_protected: bool
     check_names: frozenset[str]
+    before_ref: str = "HEAD"
+    after: str = "worktree"
 
 
 @dataclass(frozen=True)

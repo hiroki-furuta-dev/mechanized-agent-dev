@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from lab import agent, canary, manual, runner
+from lab import agent, canary, hooks, manual, runner
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -113,6 +113,13 @@ def test_every_manual_scenario_gets_its_expected_verdict(tmp_path: Path) -> None
     assert stops["hook の中身を何もしないコマンドに換える"] == manual.CI
 
 
+def test_every_hook_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
+    records = runner.run_all(hooks.SCENARIOS, 1, tmp_path)
+    assert len(records) == len(hooks.SCENARIOS) >= 20
+    assert {record.verdict for record in records} == {GUARDED, PASSED}
+    assert {record.stopped_at for record in records} == {hooks.HOOK, None}
+
+
 def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> None:
     scenario = canary.by_name("保護する対象の変更")
     result = runner.run_once(scenario, Setup(hook_tool=None), tmp_path / "r", 1)
@@ -121,7 +128,7 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
 
 def test_every_broken_check_is_found(tmp_path: Path) -> None:
     results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 10
+    assert len(results) == len(canary.CANARIES) >= 15
     assert all(result.got == result.must_be for result in results)
     assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
 

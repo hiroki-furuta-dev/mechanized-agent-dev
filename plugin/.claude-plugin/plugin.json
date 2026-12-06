@@ -1,0 +1,5 @@
+{
+  "name": "mechanized-agent-dev",
+  "description": "Rejects edits and commands that bypass the checks, and runs the fast checks after each edit",
+  "version": "0.0.1"
+}

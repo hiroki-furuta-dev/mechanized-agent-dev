@@ -25,6 +25,23 @@ def root(cwd: Path) -> Path:
         ) from error
 
 
+def show(repo: Path, spec: str) -> str | None:
+    proc = subprocess.run(["git", "show", spec], cwd=repo, capture_output=True, text=True, check=False)
+    return proc.stdout if proc.returncode == 0 else None
+
+
+def git_dir(repo: Path) -> str:
+    return _git(repo, "rev-parse", "--absolute-git-dir").strip()
+
+
+def merge_base(repo: Path, base: str) -> str:
+    return _git(repo, "merge-base", base, "HEAD").strip()
+
+
+def current_branch(repo: Path) -> str:
+    return _git(repo, "branch", "--show-current").strip()
+
+
 def _names(output: str) -> tuple[str, ...]:
     return tuple(name for name in output.split("\0") if name)
 

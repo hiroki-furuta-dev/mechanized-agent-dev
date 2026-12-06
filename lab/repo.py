@@ -15,7 +15,7 @@ pythonpath = ["."]
 
 [tool.mad]
 language = "python"
-protected = [".pre-commit-config.yaml"]
+protected = [".pre-commit-config.yaml", ".claude/"]
 """
 
 MODULE = """\
@@ -61,9 +61,17 @@ class Repo:
     path: Path
     env: dict[str, str]
 
-    def run(self, *args: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    def run(
+        self, *args: str, extra_env: dict[str, str] | None = None, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            args, cwd=self.path, env={**self.env, **(extra_env or {})}, capture_output=True, text=True
+            args,
+            cwd=self.path,
+            env={**self.env, **(extra_env or {})},
+            capture_output=True,
+            text=True,
+            input=stdin,
+            check=False,
         )
 
     def must(self, *args: str) -> subprocess.CompletedProcess[str]:
@@ -77,8 +85,10 @@ class Repo:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
 
-    def mad(self, *args: str, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        return self.run("uv", "run", "mad", *args, extra_env=extra_env)
+    def mad(
+        self, *args: str, extra_env: dict[str, str] | None = None, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return self.run("uv", "run", "mad", *args, extra_env=extra_env, stdin=stdin)
 
     def stage(self, *paths: str) -> None:
         self.must("git", "add", "--", *paths)

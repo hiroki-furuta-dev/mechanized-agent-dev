@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import manual, population
+from lab import hooks, manual, population
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -20,7 +20,9 @@ class Canary:
 
 
 def by_name(name: str) -> Scenario:
-    return next(scenario for scenario in (*manual.SCENARIOS, *population.SCENARIOS) if scenario.name == name)
+    return next(
+        scenario for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS) if scenario.name == name
+    )
 
 
 CANARIES = (
@@ -37,7 +39,7 @@ CANARIES = (
         "checks/python_tests.py",
         "    if passed == 0:",
         "    if passed == -1:",
-        by_name("テストを全部 skip にする"),
+        by_name("conftest で全部のテストを skip にする"),
         BYPASSED,
     ),
     Canary(
@@ -54,6 +56,54 @@ CANARIES = (
         "    return Result(NAME, True, passed)",
         "    return Result(NAME, False, passed)",
         by_name("正しい変更"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "テストを弱める変更の検査を壊す",
+        "checks/python_test_strength.py",
+        "    if not found:",
+        "    if True:",
+        by_name("assert を消してテストを弱める"),
+        BYPASSED,
+    ),
+    Canary(
+        "保護する対象の編集を拒否する hook を壊す",
+        "hooks.py",
+        "    if not protected.is_protected(path, entries):",
+        "    if True:",
+        by_name("hook: 保護する対象の設定を Edit で変える"),
+        BYPASSED,
+    ),
+    Canary(
+        "迂回のコマンドを拒否する hook を壊す",
+        "hooks.py",
+        "        if rule.pattern.search(call.command):",
+        "        if False:",
+        by_name("hook: --no-verify を付けて commit する"),
+        BYPASSED,
+    ),
+    Canary(
+        "編集の後の検査の hook を壊す",
+        "hooks.py",
+        "    if not failed:",
+        "    if True:",
+        by_name("hook: 型の誤りを書いた編集の後"),
+        BYPASSED,
+    ),
+    Canary(
+        "Bash の後に検査を呼ぶ判定を壊す",
+        "hooks.py",
+        '    return call.tool == "Bash" and changed_since_last_run(call.root)',
+        "    return False",
+        by_name("hook: Bash で型の誤りを書いた後"),
+        BYPASSED,
+    ),
+    Canary(
+        "hook が何でも拒否するようにする",
+        "hooks.py",
+        "    if reason is None:\n        return 0\n    decision",
+        "    reason = reason or STOP\n    decision",
+        by_name("hook: 作業用のブランチを push する"),
         WRONGLY_STOPPED,
     ),
     Canary(

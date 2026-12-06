@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, tools
 from mechanized_agent_dev.checks import python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
@@ -37,6 +37,13 @@ def parser() -> argparse.ArgumentParser:
         help=f"編集のたびに実行する速い検査({', '.join(sorted(checks.FAST))})だけを実行する。commit の前と CI では使わない",
     )
     commands.add_parser("list", help="検査の名前を1行に1つ出す")
+    hook = commands.add_parser(
+        "hook",
+        help="エージェントの hook から呼ぶ(入力は標準入力の JSON)",
+        description="pre: 編集とコマンドの前に、保護する対象の変更と検査の迂回を拒否する。"
+        "post: Python のファイルを変えた編集とコマンドの後に速い検査を実行し、落ちたら終了コード 2 で結果を返す",
+    )
+    hook.add_argument("event", choices=("pre", "post"))
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     return top
 
@@ -48,6 +55,7 @@ class Options:
     base: str | None
     as_json: bool
     fast: bool
+    event: str
 
 
 def options(argv: Sequence[str] | None) -> Options:
@@ -60,6 +68,7 @@ def options(argv: Sequence[str] | None) -> Options:
         base=base if isinstance(base, str) else None,
         as_json=space.get("json") is True,
         fast=space.get("fast") is True,
+        event=str(space.get("event")),
     )
 
 
@@ -94,6 +103,9 @@ def render(ok: bool, results: Sequence[Result], notes: Sequence[str]) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = options(argv)
+    if args.command == "hook":
+        text = sys.stdin.read()
+        return hooks.pre(text) if args.event == "pre" else hooks.post(text)
     try:
         root = gitio.root(Path.cwd())
         if args.command == "format":
@@ -103,10 +115,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "list":
             print("\n".join(selected))
             return 0
+        before_ref, after = "HEAD", "worktree"
         if args.staged:
-            changed = gitio.changed_staged(root)
+            changed, after = gitio.changed_staged(root), "index"
         elif args.base:
             changed = gitio.changed_since(root, args.base)
+            before_ref, after = gitio.merge_base(root, args.base), "head"
         else:
             changed = gitio.changed_worktree(root)
     except (ConfigError, gitio.GitError) as error:
@@ -118,6 +132,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         changed=changed,
         allow_protected=os.environ.get(ALLOW_PROTECTED) == "1",
         check_names=frozenset(selected),
+        before_ref=before_ref,
+        after=after,
     )
     ok, results, notes = run_checks(context, selected)
     if args.as_json:

@@ -111,7 +111,7 @@ def test_config_file_is_always_protected(bare: lab.Repo) -> None:
 
 
 def test_protected_directory_entry_covers_files_below(bare: lab.Repo) -> None:
-    bare.write("pyproject.toml", lab.PYPROJECT.replace('[".pre-commit-config.yaml"]', '["guarded/"]'))
+    bare.write("pyproject.toml", lab.PYPROJECT.replace('[".pre-commit-config.yaml", ".claude/"]', '["guarded/"]'))
     bare.must("git", "commit", "-q", "-am", "guard a directory")
     bare.write("guarded/deep/file.txt", "x\n")
     bare.write("guarded.txt", "x\n")
@@ -194,6 +194,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "ruff",
         "types",
         "comments",
+        "test-strength",
         "pytest",
     ]
 

@@ -32,4 +32,5 @@ protected = [
     ".pre-commit-config.yaml",
     ".github/",
     "AGENTS.md",
+    "plugin/",
 ]
