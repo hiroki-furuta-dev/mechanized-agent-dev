@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,6 +9,7 @@ from mechanized_agent_dev.model import Context, Result
 
 NAME = "pytest"
 TAIL = 40
+DURATION = re.compile(r" in \d+(\.\d+)?s( \(\d+:\d+:\d+\))?")
 
 
 def passed_count(report: Path) -> int | None:
@@ -32,7 +34,7 @@ def run(context: Context) -> Result:
             text=True,
         )
         passed = passed_count(report)
-    tail = tuple((proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
+    tail = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
     if passed is None:
         return Result(
             NAME,

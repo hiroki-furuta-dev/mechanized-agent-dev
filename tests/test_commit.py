@@ -1,4 +1,5 @@
 from lab import repo as lab
+from mechanized_agent_dev.checks.python_tests import DURATION
 from tests.test_entry import SKIPPED
 
 
@@ -16,6 +17,7 @@ def assert_same_as_direct(repo: lab.Repo, expect_commit: bool) -> None:
     assert (repo.head() != before) is expect_commit
     assert lines(direct.stdout)
     assert all(line in shown for line in lines(direct.stdout))
+    assert not any(DURATION.search(line) for line in lines(direct.stdout))
 
 
 def test_good_change_commits_with_the_same_result(hooked: lab.Repo) -> None:

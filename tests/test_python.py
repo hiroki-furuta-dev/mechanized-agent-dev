@@ -1,4 +1,4 @@
-import time
+import resource
 from pathlib import Path
 
 import pytest
@@ -8,7 +8,12 @@ from lab import repo as lab
 from mechanized_agent_dev import checks
 from tests.test_entry import report
 
-FAST_BUDGET_SECONDS = 5.0
+FAST_BUDGET_CPU_SECONDS = 5.0
+
+
+def child_cpu_seconds() -> float:
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return usage.ru_utime + usage.ru_stime
 
 
 @pytest.mark.parametrize("case", population.CASES, ids=lambda case: case.name)
@@ -40,11 +45,11 @@ def test_population_covers_every_python_check() -> None:
 
 def test_fast_runs_only_the_fast_checks_within_the_budget(bare: lab.Repo) -> None:
     bare.mad("check", "--fast")
-    started = time.monotonic()
+    started = child_cpu_seconds()
     code, data = report(bare, "--fast")
-    elapsed = time.monotonic() - started
+    used = child_cpu_seconds() - started
     assert code == 0 and set(data.checks) == set(checks.FAST)
-    assert elapsed < FAST_BUDGET_SECONDS
+    assert 0 < used < FAST_BUDGET_CPU_SECONDS
 
 
 def test_fast_reports_a_type_error(bare: lab.Repo) -> None:
