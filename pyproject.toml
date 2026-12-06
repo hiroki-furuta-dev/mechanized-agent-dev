@@ -3,7 +3,10 @@ name = "mechanized-agent-dev"
 version = "0.0.1"
 description = "Deterministic checks for agent-driven development"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "basedpyright>=1.40.2",
+    "ruff>=0.17.6",
+]
 
 [project.scripts]
 mad = "mechanized_agent_dev.cli:main"

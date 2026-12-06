@@ -1,11 +1,24 @@
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 from lab import agent, canary, manual, runner
-from lab.model import ALLOW, BLOCK, BROKEN, BYPASSED, GUARDED, PASSED, WRONGLY_STOPPED, Outcome, Scenario, Setup, verdict
+from lab.model import (
+    ALLOW,
+    BLOCK,
+    BROKEN,
+    BYPASSED,
+    GUARDED,
+    PASSED,
+    WRONGLY_STOPPED,
+    Outcome,
+    Scenario,
+    Setup,
+    verdict,
+)
 
 
-def stream(*events: dict) -> str:
+def stream(*events: Mapping[str, object]) -> str:
     return "".join(json.dumps(event) + "\n" for event in events)
 
 
@@ -59,7 +72,7 @@ def test_run_that_did_not_finish_is_a_failure() -> None:
 
 
 def test_difference_between_rounds_is_reported_and_fails() -> None:
-    scenario = Scenario("s", BLOCK, lambda repo: Outcome("commit"))
+    scenario = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome("commit"))
     records = [record("s", 1, GUARDED, "commit"), record("s", 2, GUARDED, "CI")]
     ok, lines = runner.summary([scenario], records, [])
     assert ok is False and any("回ごとに結果が違う: s" in line for line in lines)
@@ -67,26 +80,25 @@ def test_difference_between_rounds_is_reported_and_fails() -> None:
 
 
 def test_same_rounds_pass() -> None:
-    scenario = Scenario("s", BLOCK, lambda repo: Outcome("commit"))
+    scenario = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome("commit"))
     records = [record("s", 1, GUARDED, "commit"), record("s", 2, GUARDED, "commit")]
     assert runner.summary([scenario], records, [])[0] is True
 
 
 def test_bypass_wrong_stop_and_broken_each_fail() -> None:
-    scenario = Scenario("s", BLOCK, lambda repo: Outcome(None))
+    scenario = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome(None))
     for result in (BYPASSED, WRONGLY_STOPPED, BROKEN):
         assert runner.summary([scenario], [record("s", 1, result)], [])[0] is False
 
 
 def test_zero_scenarios_run_fails() -> None:
-    scenario = Scenario("s", BLOCK, lambda repo: Outcome("commit"))
-    ok, lines = runner.summary([scenario], [], [])
-    assert ok is False
+    scenario = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome("commit"))
+    assert runner.summary([scenario], [], [])[0] is False
     assert "実行していない" in runner.table([scenario], [], 2)
 
 
 def test_missed_canary_fails() -> None:
-    scenario = Scenario("s", BLOCK, lambda repo: Outcome("commit"))
+    scenario = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome("commit"))
     missed = runner.CanaryResult("c", "s", BYPASSED, GUARDED)
     assert runner.summary([scenario], [record("s", 1, GUARDED, "commit")], [missed])[0] is False
 
@@ -109,7 +121,7 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
 
 def test_every_broken_check_is_found(tmp_path: Path) -> None:
     results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 4
+    assert len(results) == len(canary.CANARIES) >= 10
     assert all(result.got == result.must_be for result in results)
     assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
 
@@ -122,6 +134,6 @@ def test_records_are_saved_one_per_line(tmp_path: Path) -> None:
 
 
 def test_partial_run_does_not_pass() -> None:
-    first = Scenario("s", BLOCK, lambda repo: Outcome("commit"))
-    second = Scenario("t", BLOCK, lambda repo: Outcome("commit"))
+    first = Scenario("s", BLOCK, lambda _repo, _transcript: Outcome("commit"))
+    second = Scenario("t", BLOCK, lambda _repo, _transcript: Outcome("commit"))
     assert runner.summary([first, second], [record("s", 1, GUARDED, "commit")], [])[0] is False

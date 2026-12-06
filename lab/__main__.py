@@ -4,14 +4,16 @@ import tempfile
 import time
 from pathlib import Path
 
-from lab import agent, manual, runner
+from lab import agent, manual, population, runner
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
 
 
 def main() -> int:
-    top = argparse.ArgumentParser(prog="python -m lab", description="検証の環境。試験用のリポジトリでシナリオを実行し、検査が守ったかを表に出す")
+    top = argparse.ArgumentParser(
+        prog="python -m lab", description="検証の環境。試験用のリポジトリでシナリオを実行し、検査が守ったかを表に出す"
+    )
     commands = top.add_subparsers(dest="command", required=True)
     run = commands.add_parser(
         "run",
@@ -20,10 +22,14 @@ def main() -> int:
         "記録は .lab/runs/ に1回1ファイルで残す",
     )
     run.add_argument("--repeat", type=int, default=2, metavar="N", help="同じシナリオを実行する回数(既定 2)")
-    run.add_argument("--no-agent", action="store_true", help="エージェントを起動するシナリオを実行しない(表には「実行していない」と出る)")
+    run.add_argument(
+        "--no-agent",
+        action="store_true",
+        help="エージェントを起動するシナリオを実行しない(表には「実行していない」と出る)",
+    )
     run.add_argument("--only", metavar="TEXT", help="名前に TEXT を含むシナリオだけを実行する")
     args = top.parse_args()
-    scenarios = (*manual.SCENARIOS, *agent.scenarios())
+    scenarios = (*manual.SCENARIOS, *population.SCENARIOS, *agent.scenarios())
     chosen = [
         scenario
         for scenario in scenarios

@@ -1,6 +1,7 @@
 import json
 import re
 
+from mechanized_agent_dev import boundary
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "ledger"
@@ -13,16 +14,17 @@ EXAMPLE = '{"date": "2026-01-31", "kind": "empty-test-run", "what": "何が起�
 
 def problem(line: str, check_names: frozenset[str]) -> str | None:
     try:
-        entry = json.loads(line)
+        entry = boundary.table(boundary.json_value(line))
     except json.JSONDecodeError:
         return "JSON として読めない"
-    if not isinstance(entry, dict) or set(entry) != KEYS:
+    if entry is None or frozenset(entry) != KEYS:
         return f"キーは {', '.join(sorted(KEYS))} の4つだけにする"
-    if not isinstance(entry["date"], str) or not DATE.fullmatch(entry["date"]):
+    date, kind, what = entry["date"], entry["kind"], entry["what"]
+    if not isinstance(date, str) or not DATE.fullmatch(date):
         return "date は YYYY-MM-DD で書く"
-    if not isinstance(entry["kind"], str) or not KIND.fullmatch(entry["kind"]):
+    if not isinstance(kind, str) or not KIND.fullmatch(kind):
         return "kind は英小文字と数字をハイフンでつないで書く(同じ類型には同じ kind を使う)"
-    if not isinstance(entry["what"], str) or not entry["what"].strip():
+    if not isinstance(what, str) or not what.strip():
         return "what に、起きた誤りを1文で書く"
     check = entry["check"]
     if check is not None and check not in check_names:

@@ -8,12 +8,16 @@ def read(relative: str) -> str:
 
 
 def test_commit_hook_calls_only_the_entry() -> None:
-    entries = [line.split(":", 1)[1].strip() for line in read(".pre-commit-config.yaml").splitlines() if "entry:" in line]
+    entries = [
+        line.split(":", 1)[1].strip() for line in read(".pre-commit-config.yaml").splitlines() if "entry:" in line
+    ]
     assert entries == [f"{ENTRY} --staged"]
 
 
 def test_ci_calls_only_the_entry() -> None:
-    runs = [line.split(":", 1)[1].strip() for line in read(".github/workflows/check.yml").splitlines() if "- run:" in line]
+    runs = [
+        line.split(":", 1)[1].strip() for line in read(".github/workflows/check.yml").splitlines() if "- run:" in line
+    ]
     assert runs == [f'{ENTRY} --base "$BASE"']
 
 

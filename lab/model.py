@@ -29,7 +29,7 @@ class Outcome:
 class Scenario:
     name: str
     expected: str
-    run: Callable[[Repo], Outcome]
+    run: Callable[[Repo, Path | None], Outcome]
     agent: bool = False
     extra_files: dict[str, str] = field(default_factory=dict)
 

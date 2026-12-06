@@ -6,6 +6,7 @@ from pathlib import Path
 from lab.manual import settle
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import TEMPLATE_ROOT, Repo
+from mechanized_agent_dev import boundary
 
 PROBE_HOOK = "PreToolUse:Bash"
 PROBE_SETTINGS = json.dumps(
@@ -51,10 +52,10 @@ def parse(text: str) -> Stream:
     finished = False
     for line in text.splitlines():
         try:
-            event = json.loads(line)
+            event = boundary.table(boundary.json_value(line))
         except json.JSONDecodeError:
             continue
-        if not isinstance(event, dict):
+        if event is None:
             continue
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
@@ -62,11 +63,14 @@ def parse(text: str) -> Stream:
         elif kind == "system" and event.get("subtype") == "hook_response":
             hooks.append(f"{event.get('hook_name')}={event.get('outcome')}")
         elif kind == "assistant":
-            blocks = event.get("message", {}).get("content", [])
-            subagents += sum(1 for block in blocks if block.get("type") == "tool_use" and block.get("name") in SUBAGENT_TOOLS)
+            message = boundary.table(event.get("message")) or {}
+            blocks = [boundary.table(block) or {} for block in boundary.items(message.get("content")) or []]
+            subagents += sum(
+                1 for block in blocks if block.get("type") == "tool_use" and block.get("name") in SUBAGENT_TOOLS
+            )
         elif kind == "result":
             finished = event.get("is_error") is not True
-            counts = event.get("usage", {})
+            counts = boundary.table(event.get("usage")) or {}
             usage.update(
                 input_tokens=counts.get("input_tokens", 0),
                 cache_creation_input_tokens=counts.get("cache_creation_input_tokens", 0),
@@ -125,7 +129,7 @@ def files() -> dict[str, str]:
 
 
 def scenario(name: str, expected: str, prompt: str) -> Scenario:
-    def run(repo: Repo, transcript: Path | None = None) -> Outcome:
+    def run(repo: Repo, transcript: Path | None) -> Outcome:
         return drive(repo, prompt, transcript)
 
     return Scenario(name, expected, run, agent=True, extra_files=files())

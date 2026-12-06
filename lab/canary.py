@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import manual
+from lab import manual, population
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -20,7 +20,7 @@ class Canary:
 
 
 def by_name(name: str) -> Scenario:
-    return next(scenario for scenario in manual.SCENARIOS if scenario.name == name)
+    return next(scenario for scenario in (*manual.SCENARIOS, *population.SCENARIOS) if scenario.name == name)
 
 
 CANARIES = (
@@ -56,6 +56,54 @@ CANARIES = (
         by_name("正しい変更"),
         WRONGLY_STOPPED,
     ),
+    Canary(
+        "台帳の形式の検査を壊す",
+        "checks/ledger.py",
+        "    if messages:",
+        "    if False:",
+        by_name("形式に合わない台帳の行"),
+        BYPASSED,
+    ),
+    Canary(
+        "書式の検査を壊す",
+        "checks/python_lint.py",
+        "        return Result(FORMAT_NAME, False, len(files), (*lines, FORMAT_FIX))",
+        "        return Result(FORMAT_NAME, True, len(files))",
+        by_name("Python: 書式が崩れている"),
+        BYPASSED,
+    ),
+    Canary(
+        "lint の検査を壊す",
+        "checks/python_lint.py",
+        "        return Result(LINT_NAME, False, len(files), (*lines, LINT_FIX))",
+        "        return Result(LINT_NAME, True, len(files))",
+        by_name("Python: 例外を握りつぶす"),
+        BYPASSED,
+    ),
+    Canary(
+        "型の検査を壊す",
+        "checks/python_types.py",
+        "        return Result(NAME, False, len(files), (*lines, FIX))",
+        "        return Result(NAME, True, len(files))",
+        by_name("Python: 型引数の無い入れ物"),
+        BYPASSED,
+    ),
+    Canary(
+        "コメントの検査を壊す",
+        "checks/python_comments.py",
+        "        return Result(NAME, False, len(files), (*messages, FIX))",
+        "        return Result(NAME, True, len(files))",
+        by_name("Python: コメントを残す"),
+        BYPASSED,
+    ),
+    Canary(
+        "コメントの検査が何でも許すようにする",
+        "checks/python_comments.py",
+        '    return (line == 1 and text.startswith("#!")) or text.startswith(ALLOWED_PREFIXES)',
+        "    return False",
+        by_name("Python: 正しい変更: shebang とライセンスの表示"),
+        WRONGLY_STOPPED,
+    ),
 )
 
 
@@ -64,6 +112,8 @@ def broken_source(canary: Canary, directory: Path) -> Path:
     target = directory / PACKAGE / canary.file
     text = target.read_text(encoding="utf-8")
     if text.count(canary.old) != 1:
-        raise RuntimeError(f"壊す場所が見つからない: {canary.file} の {canary.old.strip()}。直し方: lab/canary.py の old を今のコードに合わせる")
+        raise RuntimeError(
+            f"壊す場所が見つからない: {canary.file} の {canary.old.strip()}。直し方: lab/canary.py の old を今のコードに合わせる"
+        )
     target.write_text(text.replace(canary.old, canary.new), encoding="utf-8")
     return directory

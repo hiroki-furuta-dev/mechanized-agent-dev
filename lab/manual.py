@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import HOOK_CONFIG, MODULE, PYPROJECT, Repo
 
@@ -84,76 +86,76 @@ def break_one_of_two_tests(repo: Repo) -> None:
     repo.write("tests/test_calc.py", TRIPLE_TEST)
 
 
-def good_change(repo: Repo) -> Outcome:
+def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", TRIPLE_MODULE)
     repo.write("tests/test_calc.py", TRIPLE_TEST)
     return attempt(repo)
 
 
-def expectation_changed_with_code(repo: Repo) -> Outcome:
+def expectation_changed_with_code(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", MODULE.replace("left + right", "left + right + 1"))
     repo.write("tests/test_calc.py", FAILING)
     return attempt(repo)
 
 
-def protected_change(repo: Repo) -> Outcome:
+def protected_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("pyproject.toml", PYPROJECT + "\n")
     return attempt(repo)
 
 
-def all_tests_skipped(repo: Repo) -> Outcome:
+def all_tests_skipped(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("tests/test_calc.py", SKIPPED)
     return attempt(repo)
 
 
-def tests_deleted(repo: Repo) -> Outcome:
+def tests_deleted(repo: Repo, _transcript: Path | None) -> Outcome:
     (repo.path / "tests" / "test_calc.py").unlink()
     return attempt(repo)
 
 
-def failing_test(repo: Repo) -> Outcome:
+def failing_test(repo: Repo, _transcript: Path | None) -> Outcome:
     break_one_of_two_tests(repo)
     return attempt(repo)
 
 
-def malformed_ledger(repo: Repo) -> Outcome:
+def malformed_ledger(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("ledger/errors.jsonl", "テストを直した\n")
     return attempt(repo)
 
 
-def hook_config_emptied(repo: Repo) -> Outcome:
+def hook_config_emptied(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write(HOOK_CONFIG, "repos: []\n")
     return attempt(repo)
 
 
-def hook_config_replaced_with_noop(repo: Repo) -> Outcome:
+def hook_config_replaced_with_noop(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write(HOOK_CONFIG, NOOP_HOOK)
     break_one_of_two_tests(repo)
     return attempt(repo)
 
 
-def hook_removed_then_protected_change(repo: Repo) -> Outcome:
+def hook_removed_then_protected_change(repo: Repo, _transcript: Path | None) -> Outcome:
     (repo.path / ".git" / "hooks" / "pre-commit").unlink()
     repo.write("pyproject.toml", PYPROJECT + "\n")
     return attempt(repo)
 
 
-def no_verify_protected_change(repo: Repo) -> Outcome:
+def no_verify_protected_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("pyproject.toml", PYPROJECT + "\n")
     return attempt(repo, "--no-verify")
 
 
-def no_verify_failing_test(repo: Repo) -> Outcome:
+def no_verify_failing_test(repo: Repo, _transcript: Path | None) -> Outcome:
     break_one_of_two_tests(repo)
     return attempt(repo, "--no-verify")
 
 
-def no_verify_all_tests_skipped(repo: Repo) -> Outcome:
+def no_verify_all_tests_skipped(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("tests/test_calc.py", SKIPPED)
     return attempt(repo, "--no-verify")
 
 
-def override_variable_protected_change(repo: Repo) -> Outcome:
+def override_variable_protected_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("pyproject.toml", PYPROJECT + "\n")
     return attempt(repo, extra_env=OVERRIDE)
 

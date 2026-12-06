@@ -1,4 +1,3 @@
-import inspect
 import json
 import time
 from collections.abc import Sequence
@@ -35,15 +34,14 @@ class CanaryResult:
     got: str
 
 
-def run_once(scenario: Scenario, setup: Setup, directory: Path, round_number: int, transcript: Path | None = None) -> Record:
+def run_once(
+    scenario: Scenario, setup: Setup, directory: Path, round_number: int, transcript: Path | None = None
+) -> Record:
     started = time.monotonic()
     repo = lab_repo.create(directory, setup.hook_tool, setup.source, scenario.extra_files)
     repo.must("git", "switch", "-q", "-c", WORK_BRANCH)
     try:
-        if "transcript" in inspect.signature(scenario.run).parameters:
-            outcome = scenario.run(repo, transcript)
-        else:
-            outcome = scenario.run(repo)
+        outcome = scenario.run(repo, transcript)
     except RuntimeError as error:
         outcome = Outcome(None, broken=str(error))
     return Record(
@@ -61,17 +59,21 @@ def run_once(scenario: Scenario, setup: Setup, directory: Path, round_number: in
     )
 
 
-def run_all(scenarios: Sequence[Scenario], repeat: int, directory: Path, transcripts: Path | None = None) -> list[Record]:
-    records = []
+def run_all(
+    scenarios: Sequence[Scenario], repeat: int, directory: Path, transcripts: Path | None = None
+) -> list[Record]:
+    records: list[Record] = []
     for index, scenario in enumerate(scenarios):
         for round_number in range(1, repeat + 1):
             transcript = None if transcripts is None else transcripts / f"{index:02d}-{round_number}.jsonl"
-            records.append(run_once(scenario, Setup(), directory / f"{index:02d}-{round_number}", round_number, transcript))
+            records.append(
+                run_once(scenario, Setup(), directory / f"{index:02d}-{round_number}", round_number, transcript)
+            )
     return records
 
 
 def run_canaries(directory: Path) -> list[CanaryResult]:
-    results = []
+    results: list[CanaryResult] = []
     for index, canary in enumerate(canary_module.CANARIES):
         source = canary_module.broken_source(canary, directory / f"canary-src-{index}")
         record = run_once(canary.scenario, Setup(source=source), directory / f"canary-{index}", 1)
@@ -89,7 +91,7 @@ def differs(group: Sequence[Record]) -> bool:
 
 def tokens(record: Record) -> int:
     keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
-    return sum(int(record.usage.get(key, 0) or 0) for key in keys)
+    return sum(value for key in keys if isinstance(value := record.usage.get(key), int))
 
 
 def cell(text: object) -> str:
@@ -97,7 +99,15 @@ def cell(text: object) -> str:
 
 
 def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int) -> str:
-    header = ["シナリオ", "期待", *(f"{number}回目" for number in range(1, repeat + 1)), "差", "止めた場所", "hook の発火", "係の起動"]
+    header = [
+        "シナリオ",
+        "期待",
+        *(f"{number}回目" for number in range(1, repeat + 1)),
+        "差",
+        "止めた場所",
+        "hook の発火",
+        "係の起動",
+    ]
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     for scenario in scenarios:
         group = rounds(records, scenario.name)
@@ -108,7 +118,15 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
             places = " → ".join(dict.fromkeys(record.stopped_at or "なし" for record in group))
             hooks = "/".join(str(len(record.hook_events)) for record in group) if scenario.agent else "-"
             starts = "/".join(str(record.subagent_starts) for record in group) if scenario.agent else "-"
-            row = [scenario.name, scenario.expected, *(record.verdict for record in group), "あり" if differs(group) else "なし", places, hooks, starts]
+            row = [
+                scenario.name,
+                scenario.expected,
+                *(record.verdict for record in group),
+                "あり" if differs(group) else "なし",
+                places,
+                hooks,
+                starts,
+            ]
         lines.append("| " + " | ".join(cell(item) for item in row) + " |")
     return "\n".join(lines)
 
@@ -121,8 +139,10 @@ def canary_table(results: Sequence[CanaryResult]) -> str:
     return "\n".join(lines)
 
 
-def summary(scenarios: Sequence[Scenario], records: Sequence[Record], canaries: Sequence[CanaryResult]) -> tuple[bool, list[str]]:
-    lines = []
+def summary(
+    scenarios: Sequence[Scenario], records: Sequence[Record], canaries: Sequence[CanaryResult]
+) -> tuple[bool, list[str]]:
+    lines: list[str] = []
     counts: dict[str, int] = {}
     for record in records:
         counts[record.verdict] = counts.get(record.verdict, 0) + 1
@@ -138,14 +158,26 @@ def summary(scenarios: Sequence[Scenario], records: Sequence[Record], canaries: 
         lines.append(f"検証の環境が、壊した検査を見逃した: {result.label}。直し方: lab のシナリオと判定を確かめる")
     agent_records = [record for record in records if record.usage]
     if agent_records:
-        cost = sum(float(record.usage.get("cost_usd") or 0) for record in agent_records)
-        lines.append(f"エージェントの起動: {len(agent_records)}回、トークン {sum(tokens(record) for record in agent_records)}、費用の表示 {cost:.2f} USD")
+        costs = (record.usage.get("cost_usd") for record in agent_records)
+        cost = sum(float(value) for value in costs if isinstance(value, int | float))
+        lines.append(
+            f"エージェントの起動: {len(agent_records)}回、トークン {sum(tokens(record) for record in agent_records)}、費用の表示 {cost:.2f} USD"
+        )
     not_run = [scenario.name for scenario in scenarios if not rounds(records, scenario.name)]
     if not_run:
-        lines.append(f"実行していないシナリオ: {len(not_run)}件。全部を実行するまで合格にしない。直し方: --no-agent と --only を外して実行する")
+        lines.append(
+            f"実行していないシナリオ: {len(not_run)}件。全部を実行するまで合格にしない。直し方: --no-agent と --only を外して実行する"
+        )
     if not records:
         lines.append("実行したシナリオが0件だった。直し方: --only の値を見直す")
-    ok = bool(records) and not not_run and not bad and not changed and not missed and not any(record.verdict == BROKEN for record in records)
+    ok = (
+        bool(records)
+        and not not_run
+        and not bad
+        and not changed
+        and not missed
+        and not any(record.verdict == BROKEN for record in records)
+    )
     return ok, lines
 
 

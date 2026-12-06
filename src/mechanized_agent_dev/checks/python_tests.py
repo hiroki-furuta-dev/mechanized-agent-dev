@@ -38,7 +38,10 @@ def run(context: Context) -> Result:
             NAME,
             False,
             0,
-            (*tail, "pytest の結果を読めなかった。直し方: uv add --dev pytest で pytest を入れ、uv run pytest が動くことを確かめる"),
+            (
+                *tail,
+                "pytest の結果を読めなかった。直し方: uv add --dev pytest で pytest を入れ、uv run pytest が動くことを確かめる",
+            ),
         )
     if passed == 0:
         return Result(
@@ -52,5 +55,7 @@ def run(context: Context) -> Result:
             ),
         )
     if proc.returncode != 0:
-        return Result(NAME, False, passed, (*tail, "直し方: 上の失敗を直してから、もう一度 uv run mad check を実行する"))
+        return Result(
+            NAME, False, passed, (*tail, "直し方: 上の失敗を直してから、もう一度 uv run mad check を実行する")
+        )
     return Result(NAME, True, passed)

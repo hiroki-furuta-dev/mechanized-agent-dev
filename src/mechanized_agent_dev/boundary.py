@@ -1,0 +1,38 @@
+import json
+import tomllib
+from typing import TypeGuard
+
+
+def json_value(text: str) -> object:
+    value: object = json.loads(text)
+    return value
+
+
+def toml_table(text: str) -> dict[str, object]:
+    return dict(tomllib.loads(text))
+
+
+def is_table(value: object) -> TypeGuard[dict[object, object]]:
+    return isinstance(value, dict)
+
+
+def is_list(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def table(value: object) -> dict[str, object] | None:
+    if not is_table(value):
+        return None
+    return {str(key): item for key, item in value.items()}
+
+
+def items(value: object) -> list[object] | None:
+    return value if is_list(value) else None
+
+
+def strings(value: object) -> tuple[str, ...] | None:
+    listed = items(value)
+    if listed is None:
+        return None
+    found = tuple(item for item in listed if isinstance(item, str) and item)
+    return found if len(found) == len(listed) else None

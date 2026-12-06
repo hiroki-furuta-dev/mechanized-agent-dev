@@ -1,0 +1,10 @@
+line-length = 120
+target-version = "py312"
+
+[lint]
+select = ["E", "F", "I", "B", "BLE", "S110", "S112", "TID251", "ANN", "PGH", "RUF", "UP"]
+ignore = ["E501", "RUF001", "RUF002", "RUF003"]
+
+[lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "cast は型検査を黙らせる。直し方: isinstance で絞り込むか、境界で値を確かめて型のある値に組み立てる"
+"typing.Any".msg = "Any は型検査を止める。直し方: object で受けて isinstance で絞り込むか、具体の型を書く"

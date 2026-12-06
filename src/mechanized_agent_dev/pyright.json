@@ -1,0 +1,11 @@
+{
+  "typeCheckingMode": "all",
+  "reportAny": "none",
+  "reportExplicitAny": "error",
+  "strictGenericNarrowing": true,
+  "enableTypeIgnoreComments": false,
+  "reportUnusedCallResult": "none",
+  "reportImplicitOverride": "none",
+  "reportImplicitStringConcatenation": "none",
+  "reportMissingTypeStubs": "none"
+}

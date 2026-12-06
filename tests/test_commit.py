@@ -19,7 +19,7 @@ def assert_same_as_direct(repo: lab.Repo, expect_commit: bool) -> None:
 
 
 def test_good_change_commits_with_the_same_result(hooked: lab.Repo) -> None:
-    hooked.write("calc.py", lab.MODULE + "\n")
+    hooked.write("calc.py", lab.MODULE.replace("left + right", "right + left"))
     hooked.stage("calc.py")
     assert_same_as_direct(hooked, expect_commit=True)
 

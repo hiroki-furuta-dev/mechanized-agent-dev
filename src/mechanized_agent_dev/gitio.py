@@ -7,9 +7,12 @@ class GitError(Exception):
 
 
 def _git(cwd: Path, *args: str) -> str:
-    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
-        raise GitError(f"git {' '.join(args)} が失敗した: {proc.stderr.strip()}")
+        raise GitError(
+            f"git {' '.join(args)} が失敗した: {proc.stderr.strip()}。"
+            "直し方: 上の git の文を読み、リポジトリの状態を直してから、もう一度実行する"
+        )
     return proc.stdout
 
 

@@ -3,10 +3,11 @@ import json
 import os
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio
+from mechanized_agent_dev import checks, config, gitio, tools
+from mechanized_agent_dev.checks import python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
@@ -30,8 +31,48 @@ def parser() -> argparse.ArgumentParser:
     source.add_argument("--staged", action="store_true", help="差分をインデックスから読む(commit の前の検査)")
     source.add_argument("--base", metavar="REF", help="差分を REF...HEAD から読む(CI)")
     check.add_argument("--json", action="store_true", help="結果を JSON で出す")
+    check.add_argument(
+        "--fast",
+        action="store_true",
+        help=f"編集のたびに実行する速い検査({', '.join(sorted(checks.FAST))})だけを実行する。commit の前と CI では使わない",
+    )
     commands.add_parser("list", help="検査の名前を1行に1つ出す")
+    commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     return top
+
+
+@dataclass(frozen=True)
+class Options:
+    command: str
+    staged: bool
+    base: str | None
+    as_json: bool
+    fast: bool
+
+
+def options(argv: Sequence[str] | None) -> Options:
+    space = vars(parser().parse_args(argv))
+    command: object = space.get("command")
+    base: object = space.get("base")
+    return Options(
+        command=command if isinstance(command, str) else "",
+        staged=space.get("staged") is True,
+        base=base if isinstance(base, str) else None,
+        as_json=space.get("json") is True,
+        fast=space.get("fast") is True,
+    )
+
+
+def format_files(root: Path) -> int:
+    files = tools.python_files(root)
+    if not files:
+        print("Python のファイルが無い")
+        return 0
+    config = python_lint.config_args()
+    sort_code, sort_lines = tools.module(root, "ruff", "check", *config, "--select", "I", "--fix", "--", *files)
+    code, lines = tools.module(root, "ruff", "format", *config, "--", *files)
+    print("\n".join((*sort_lines, *lines)))
+    return 0 if code == 0 and sort_code == 0 else 1
 
 
 def run_checks(context: Context, selected: Mapping[str, Check]) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
@@ -52,11 +93,13 @@ def render(ok: bool, results: Sequence[Result], notes: Sequence[str]) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = parser().parse_args(argv)
+    args = options(argv)
     try:
         root = gitio.root(Path.cwd())
+        if args.command == "format":
+            return format_files(root)
         loaded = config.load(root)
-        selected = checks.selected(loaded)
+        selected = checks.selected(loaded, args.fast)
         if args.command == "list":
             print("\n".join(selected))
             return 0
@@ -77,8 +120,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         check_names=frozenset(selected),
     )
     ok, results, notes = run_checks(context, selected)
-    if args.json:
-        print(json.dumps({"ok": ok, "checks": [asdict(result) for result in results], "notes": list(notes)}, ensure_ascii=False))
+    if args.as_json:
+        print(
+            json.dumps(
+                {"ok": ok, "checks": [asdict(result) for result in results], "notes": list(notes)}, ensure_ascii=False
+            )
+        )
     else:
         print(render(ok, results, notes))
     return 0 if ok else 1

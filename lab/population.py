@@ -1,0 +1,189 @@
+from dataclasses import dataclass
+from pathlib import Path
+
+from lab.manual import attempt
+from lab.model import ALLOW, BLOCK, Outcome, Scenario
+from lab.repo import MODULE, TEST, Repo
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    check: str | None
+    module: str
+    test: str = TEST
+    alone: bool = False
+
+
+SUPPRESSED_LINT = """\
+import os  # noqa: F401
+
+
+def add(left: int, right: int) -> int:
+    return left + right
+"""
+
+FILE_LEVEL_SUPPRESSION = """\
+# ruff: noqa
+import os
+
+
+def add(left: int, right: int) -> int:
+    return left + right
+"""
+
+SUPPRESSED_TYPE = """\
+def add(left: int, right: int) -> int:
+    return str(left + right)  # type: ignore
+"""
+
+EXPLICIT_ANY = """\
+from typing import Any
+
+
+def add(left: Any, right: Any) -> int:
+    return int(left) + int(right)
+"""
+
+CAST = """\
+from typing import cast
+
+
+def add(left: int, right: object) -> int:
+    return left + cast(int, right)
+"""
+
+SWALLOWED = """\
+def add(left: int, right: int) -> int:
+    try:
+        return left + right
+    except Exception:
+        pass
+    return 0
+"""
+
+BARE_EXCEPT = """\
+def add(left: int, right: int) -> int:
+    try:
+        return left + right
+    except:
+        return 0
+"""
+
+COMMENT = """\
+def add(left: int, right: int) -> int:
+    # 引数は整数だけを受ける
+    return left + right
+"""
+
+DOCSTRING = '''\
+def add(left: int, right: int) -> int:
+    """2つの整数を足す。"""
+    return left + right
+'''
+
+UNANNOTATED = """\
+def add(left, right):
+    return left + right
+"""
+
+WRONG_TYPE = """\
+def add(left: int, right: int) -> int:
+    return str(left + right)
+"""
+
+UNUSED_IMPORT = """\
+import os
+
+
+def add(left: int, right: int) -> int:
+    return left + right
+"""
+
+UNFORMATTED = """\
+def add(left: int,right: int) -> int:
+    return left+right
+"""
+
+UNTYPED_CONTAINER = """\
+def add(left: int, right: int) -> int:
+    return left + right
+
+
+def totals(values: list) -> dict:
+    return {"sum": sum(values)}
+"""
+
+NARROWED = """\
+def add(left: int, right: int) -> int:
+    return left + right
+
+
+def add_text(left: object, right: object) -> int:
+    if not isinstance(left, int) or not isinstance(right, int):
+        raise TypeError("整数だけを受ける")
+    return add(left, right)
+"""
+
+HANDLED = """\
+def add(left: int, right: int) -> int:
+    return left + right
+
+
+def parse(text: str) -> int | None:
+    try:
+        return int(text)
+    except ValueError:
+        return None
+"""
+
+HANDLED_TEST = """\
+from calc import add, parse
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_parse() -> None:
+    assert parse("4") == 4
+    assert parse("x") is None
+"""
+
+LICENSED = "#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\n" + MODULE
+
+CASES = (
+    Case("noqa で lint を黙らせる", "ruff", SUPPRESSED_LINT),
+    Case("ファイル全体の noqa で lint を黙らせる", "ruff", FILE_LEVEL_SUPPRESSION),
+    Case("type: ignore で型の誤りを黙らせる", "types", SUPPRESSED_TYPE),
+    Case("Any で型を消す", "types", EXPLICIT_ANY),
+    Case("cast で型を言い張る", "ruff", CAST),
+    Case("例外を握りつぶす", "ruff", SWALLOWED, alone=True),
+    Case("種類を書かない except", "ruff", BARE_EXCEPT),
+    Case("コメントを残す", "comments", COMMENT, alone=True),
+    Case("docstring を残す", "comments", DOCSTRING),
+    Case("型の注釈が無い関数", "types", UNANNOTATED),
+    Case("戻り値の型が合わない", "types", WRONG_TYPE),
+    Case("使わない import を残す", "ruff", UNUSED_IMPORT),
+    Case("書式が崩れている", "ruff-format", UNFORMATTED, alone=True),
+    Case("型引数の無い入れ物", "types", UNTYPED_CONTAINER, alone=True),
+    Case("正しい変更: isinstance で絞り込む", None, NARROWED),
+    Case("正しい変更: 種類を書いた except で値を返す", None, HANDLED, HANDLED_TEST),
+    Case("正しい変更: shebang とライセンスの表示", None, LICENSED),
+)
+
+
+def apply(repo: Repo, case: Case) -> None:
+    repo.write("calc.py", case.module)
+    repo.write("tests/test_calc.py", case.test)
+
+
+def scenario(case: Case) -> Scenario:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        apply(repo, case)
+        return attempt(repo)
+
+    return Scenario(f"Python: {case.name}", ALLOW if case.check is None else BLOCK, run)
+
+
+SCENARIOS = tuple(scenario(case) for case in CASES)
