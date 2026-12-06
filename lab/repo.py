@@ -6,7 +6,7 @@ from pathlib import Path
 
 TEMPLATE_ROOT = Path(__file__).resolve().parent.parent
 HOOK_CONFIG = ".pre-commit-config.yaml"
-INHERITED_PREFIXES = ("GIT_", "MAD_")
+INHERITED_PREFIXES = ("GIT_", "MAD_", "PYTHONPATH")
 
 PYPROJECT = """\
 [tool.pytest.ini_options]
@@ -39,8 +39,10 @@ def uv_path() -> str:
     return found
 
 
-def clean_env() -> dict[str, str]:
+def clean_env(source: Path | None = None) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith(INHERITED_PREFIXES)}
+    if source is not None:
+        env["PYTHONPATH"] = str(source)
     env.update(
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_CONFIG_SYSTEM=os.devnull,
@@ -87,16 +89,27 @@ class Repo:
     def head(self) -> str:
         return self.must("git", "rev-parse", "HEAD").stdout.strip()
 
+    def committed_since(self, base: str) -> tuple[str, ...]:
+        output = self.must("git", "diff", "--no-renames", "--name-only", "-z", f"{base}...HEAD").stdout
+        return tuple(name for name in output.split("\0") if name)
 
-def create(path: Path, hook_tool: str | None = "prek") -> Repo:
+
+def create(
+    path: Path,
+    hook_tool: str | None = "prek",
+    source: Path | None = None,
+    extra_files: dict[str, str] | None = None,
+) -> Repo:
     path.mkdir(parents=True, exist_ok=True)
-    repo = Repo(path, clean_env())
+    repo = Repo(path, clean_env(source))
     repo.must("git", "init", "-q", "-b", "main")
     repo.write("pyproject.toml", PYPROJECT)
     repo.write("ledger/errors.jsonl", "")
     repo.write("calc.py", MODULE)
     repo.write("tests/test_calc.py", TEST)
     shutil.copyfile(TEMPLATE_ROOT / HOOK_CONFIG, path / HOOK_CONFIG)
+    for relative, text in (extra_files or {}).items():
+        repo.write(relative, text)
     repo.must("git", "add", "-A")
     repo.must("git", "commit", "-q", "-m", "start")
     if hook_tool is not None:
