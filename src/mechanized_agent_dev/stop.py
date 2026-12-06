@@ -122,7 +122,7 @@ def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[bool, st
 
 
 def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str) -> tuple[Problem | None, str]:
-    selected = checks.selected(loaded)
+    selected = checks.selected(loaded, root=root)
     context = Context(root, loaded, changed, False, frozenset(selected), before_ref=before)
     results = tuple(run(context) for run in selected.values())
     failed = [result for result in results if not result.ok]

@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from mechanized_agent_dev import project
 from mechanized_agent_dev.checks import (
     ledger,
     notes,
@@ -32,7 +35,17 @@ LANGUAGE: dict[str, dict[str, Check]] = {
 FAST = frozenset({python_lint.LINT_NAME, python_types.NAME})
 
 
-def selected(config: Config, fast: bool = False) -> dict[str, Check]:
+def with_project(chosen: dict[str, Check], root: Path) -> dict[str, Check]:
+    found = project.scripts(root)
+    clash = sorted(set(found) & set(chosen))
+    if clash:
+        raise ConfigError(
+            f"{project.DIRECTORY} の検査の名前が、既にある検査と重なる: {', '.join(clash)}。直し方: ファイルの名前を変える"
+        )
+    return {**chosen, **{name: project.check(name, script) for name, script in found.items()}}
+
+
+def selected(config: Config, fast: bool = False, root: Path | None = None) -> dict[str, Check]:
     if config.language is None:
         chosen = dict(COMMON)
     elif config.language not in LANGUAGE:
@@ -44,4 +57,4 @@ def selected(config: Config, fast: bool = False) -> dict[str, Check]:
         chosen = {**COMMON, **LANGUAGE[config.language]}
     if fast:
         return {name: run for name, run in chosen.items() if name in FAST}
-    return chosen
+    return chosen if root is None else with_project(chosen, root)

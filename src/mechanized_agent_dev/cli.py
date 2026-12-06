@@ -1,4 +1,5 @@
 import argparse
+import datetime
 import json
 import os
 import sys
@@ -7,7 +8,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from mechanized_agent_dev import checks, config, gitio, hooks, stop, tools
-from mechanized_agent_dev.checks import python_lint
+from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
@@ -45,6 +46,17 @@ def parser() -> argparse.ArgumentParser:
         "stop: 終わる前に全部の検査と検証の係を実行し、落ちたら差し戻す(同じ理由では 3 回まで)",
     )
     hook.add_argument("event", choices=("pre", "post", "stop"))
+    record = commands.add_parser(
+        "ledger",
+        help="誤りの台帳に1件足す・類型の一覧を出す",
+        description="add: 起きた誤りを台帳に1行足す。同じ類型が 2 件になると、検査が、その類型を止める検査の追加を求める。"
+        "list: 記録済みの類型と件数、止めている検査を出す(同じ類型には同じ KIND を使う)",
+    )
+    record.add_argument("action", choices=("add", "list"))
+    record.add_argument(
+        "kind", nargs="?", metavar="KIND", help="類型の名前(英小文字と数字をハイフンでつなぐ)。add で使う"
+    )
+    record.add_argument("what", nargs="?", metavar="WHAT", help="起きた誤りを1文で。add で使う")
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     return top
 
@@ -57,12 +69,17 @@ class Options:
     as_json: bool
     fast: bool
     event: str
+    action: str
+    kind: str | None
+    what: str | None
 
 
 def options(argv: Sequence[str] | None) -> Options:
     space = vars(parser().parse_args(argv))
     command: object = space.get("command")
     base: object = space.get("base")
+    kind: object = space.get("kind")
+    what: object = space.get("what")
     return Options(
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
@@ -70,6 +87,9 @@ def options(argv: Sequence[str] | None) -> Options:
         as_json=space.get("json") is True,
         fast=space.get("fast") is True,
         event=str(space.get("event")),
+        action=str(space.get("action")),
+        kind=kind if isinstance(kind, str) else None,
+        what=what if isinstance(what, str) else None,
     )
 
 
@@ -83,6 +103,45 @@ def format_files(root: Path) -> int:
     code, lines = tools.module(root, "ruff", "format", *config, "--", *files)
     print("\n".join((*sort_lines, *lines)))
     return 0 if code == 0 and sort_code == 0 else 1
+
+
+def ledger_entries(root: Path) -> list[ledger.Entry]:
+    path = root / ledger.LEDGER_FILE
+    lines = ledger.read(path.read_text(encoding="utf-8")) if path.is_file() else []
+    return [entry for entry in map(ledger.parse, lines) if isinstance(entry, ledger.Entry)]
+
+
+def ledger_list(root: Path) -> int:
+    entries = ledger_entries(root)
+    kinds = dict.fromkeys(entry.kind for entry in entries)
+    for kind in kinds:
+        same = [entry for entry in entries if entry.kind == kind]
+        names = sorted({entry.check for entry in same if entry.check is not None})
+        print(f"{kind} {len(same)}件 検査: {', '.join(names) if names else 'なし'} 例: {same[-1].what}")
+    if not kinds:
+        print("記録は0件")
+    return 0
+
+
+def ledger_add(root: Path, kind: str | None, what: str | None) -> int:
+    if kind is None or what is None or not ledger.KIND.fullmatch(kind) or not what.strip():
+        print(
+            "KIND と WHAT が要る。直し方: uv run mad ledger add <類型の名前> <起きた誤りを1文で> の形で呼ぶ。"
+            "類型の名前は英小文字と数字をハイフンでつなぐ。記録済みの類型は uv run mad ledger list で見る",
+            file=sys.stderr,
+        )
+        return 2
+    path = root / ledger.LEDGER_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    before = path.read_text(encoding="utf-8") if path.is_file() else ""
+    entry = {"date": datetime.date.today().isoformat(), "kind": kind, "what": what.strip(), "check": None}
+    separator = "" if not before or before.endswith("\n") else "\n"
+    path.write_text(f"{before}{separator}{json.dumps(entry, ensure_ascii=False)}\n", encoding="utf-8")
+    same = [found for found in ledger_entries(root) if found.kind == kind]
+    print(f"記録した: {kind}(この類型は {len(same)} 件)")
+    if len(same) >= ledger.PROMOTE_AT and all(found.check is None for found in same):
+        print(f"同じ類型が {len(same)} 件になった。{ledger.HOW_TO_PROMOTE}")
+    return 0
 
 
 def run_checks(context: Context, selected: Mapping[str, Check]) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
@@ -113,8 +172,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = gitio.root(Path.cwd())
         if args.command == "format":
             return format_files(root)
+        if args.command == "ledger":
+            return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
         loaded = config.load(root)
-        selected = checks.selected(loaded, args.fast)
+        selected = checks.selected(loaded, args.fast, root)
         if args.command == "list":
             print("\n".join(selected))
             return 0

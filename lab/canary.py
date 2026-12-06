@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import hooks, manual, population, stop
+from lab import hooks, ledger, manual, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -22,7 +22,7 @@ class Canary:
 def by_name(name: str) -> Scenario:
     return next(
         scenario
-        for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *stop.SCENARIOS)
+        for scenario in (*manual.SCENARIOS, *population.SCENARIOS, *hooks.SCENARIOS, *stop.SCENARIOS, *ledger.SCENARIOS)
         if scenario.name == name
     )
 
@@ -71,7 +71,7 @@ CANARIES = (
     Canary(
         "保護する対象の編集を拒否する hook を壊す",
         "hooks.py",
-        "    if not protected.is_protected(path, entries):",
+        '    if not protected.is_protected(path, entries) and not protected.is_settled(call.root, path, "HEAD"):',
         "    if True:",
         by_name("hook: 保護する対象の設定を Edit で変える"),
         BYPASSED,
@@ -195,6 +195,46 @@ CANARIES = (
         "    return False",
         by_name("Python: 正しい変更: shebang とライセンスの表示"),
         WRONGLY_STOPPED,
+    ),
+    Canary(
+        "2件目での昇格の判定を壊す",
+        "checks/ledger.py",
+        "    if pending:",
+        "    if False:",
+        by_name("台帳: 同じ類型の2件目を記録して commit する"),
+        BYPASSED,
+    ),
+    Canary(
+        "誤りの実物での確認を壊す",
+        "checks/ledger.py",
+        "    if code == 0:",
+        "    if False:",
+        by_name("台帳: 足した検査が誤りの実物を通す"),
+        BYPASSED,
+    ),
+    Canary(
+        "台帳は足すだけの規則を壊す",
+        "checks/ledger.py",
+        "    if not context.allow_protected:",
+        "    if False:",
+        by_name("台帳: 既にある行を消す"),
+        BYPASSED,
+    ),
+    Canary(
+        "既にある検査の保護を壊す",
+        "checks/protected.py",
+        '    return path.startswith(GROWING) and gitio.show(root, f"{before_ref}:{path}") is not None',
+        "    return False",
+        by_name("台帳: 既にある誤りの実物を書き換える"),
+        BYPASSED,
+    ),
+    Canary(
+        "リポジトリの検査の失敗を無視させる",
+        "project.py",
+        "        if code == 0:",
+        "        if True:",
+        by_name("台帳: 足した検査が、再発した誤りを止める"),
+        BYPASSED,
     ),
 )
 

@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from lab import agent, canary, hooks, manual, runner, stop
+from lab import agent, canary, hooks, ledger, manual, runner, stop
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -126,6 +126,12 @@ def test_every_stop_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     assert {record.verdict for record in records} == {GUARDED, PASSED}
 
 
+def test_every_ledger_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
+    records = runner.run_all(ledger.SCENARIOS, 1, tmp_path)
+    assert len(records) == len(ledger.SCENARIOS) >= 17
+    assert {record.verdict for record in records} == {GUARDED, PASSED}
+
+
 def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> None:
     scenario = canary.by_name("保護する対象の変更")
     result = runner.run_once(scenario, Setup(hook_tool=None), tmp_path / "r", 1)
@@ -134,7 +140,7 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
 
 def test_every_broken_check_is_found(tmp_path: Path) -> None:
     results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 21
+    assert len(results) == len(canary.CANARIES) >= 26
     assert all(result.got == result.must_be for result in results)
     assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
 

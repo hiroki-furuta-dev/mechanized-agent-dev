@@ -23,7 +23,7 @@ def test_add() -> None:
     assert add(2, 3) == 6
 """
 
-GOOD_ENTRY = '{"date": "2026-01-31", "kind": "empty-test-run", "what": "テストが0件なのに通った", "check": "pytest"}\n'
+GOOD_ENTRY = '{"date": "2026-01-31", "kind": "empty-test-run", "what": "テストが0件なのに通った", "check": null}\n'
 
 
 @dataclass(frozen=True)
@@ -160,7 +160,10 @@ def test_ledger_rejects_malformed_lines(bare: lab.Repo) -> None:
         '{"date": "2026-01-31", "kind": "x", "what": "y"}\n',
         GOOD_ENTRY.replace("2026-01-31", "1/31"),
         GOOD_ENTRY.replace("empty-test-run", "Empty Test"),
-        GOOD_ENTRY.replace('"pytest"', '"no-such-check"'),
+        GOOD_ENTRY.replace("null", '"no-such-check"'),
+        GOOD_ENTRY.replace("null", '"pytest"'),
+        GOOD_ENTRY.replace("null}", 'null, "example": "ledger/examples/x.py"}'),
+        GOOD_ENTRY + GOOD_ENTRY,
         GOOD_ENTRY + "\n",
     )
     for text in bad:
@@ -206,3 +209,32 @@ def test_lab_repository_does_not_inherit_the_override(monkeypatch: pytest.Monkey
     monkeypatch.setenv("GIT_INDEX_FILE", "/nonexistent")
     env = lab.clean_env()
     assert "MAD_ALLOW_PROTECTED" not in env and "GIT_INDEX_FILE" not in env
+
+
+def test_ledger_add_appends_one_line_and_asks_for_a_check_on_the_second(bare: lab.Repo) -> None:
+    first = bare.mad("ledger", "add", "debug-print", "print が残った")
+    assert first.returncode == 0 and "checks/" not in first.stdout
+    second = bare.mad("ledger", "add", "debug-print", "また print が残った")
+    assert second.returncode == 0 and "checks/" in second.stdout
+    lines = (bare.path / "ledger" / "errors.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2 and all('"check": null' in line for line in lines)
+    listed = bare.mad("ledger", "list").stdout
+    assert "debug-print 2件 検査: なし" in listed
+    code, data = report(bare)
+    assert code == 1 and data.checks["ledger"].ok is False
+
+
+def test_ledger_add_rejects_a_malformed_kind(bare: lab.Repo) -> None:
+    proc = bare.mad("ledger", "add", "Debug Print", "x")
+    assert proc.returncode == 2 and "直し方" in proc.stderr
+    assert (bare.path / "ledger" / "errors.jsonl").read_text(encoding="utf-8") == ""
+
+
+def test_project_check_runs_and_its_name_must_not_clash(bare: lab.Repo) -> None:
+    bare.write("checks/always_fails.py", "import sys\n\nprint(len(sys.argv))\nsys.exit(1)\n")
+    code, data = report(bare)
+    assert code == 1 and data.checks["always-fails"].ok is False
+    assert bare.mad("list").stdout.split()[-1] == "always-fails"
+    bare.write("checks/pytest.py", "import sys\n\nsys.exit(0)\n")
+    proc = bare.mad("check")
+    assert proc.returncode == 2 and "pytest" in proc.stderr

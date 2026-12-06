@@ -99,7 +99,7 @@ def edit_reason(call: Call) -> str | None:
         entries = config.load(call.root).protected
     except ConfigError as error:
         return f"設定を読めないので、編集を通せない: {error}"
-    if not protected.is_protected(path, entries):
+    if not protected.is_protected(path, entries) and not protected.is_settled(call.root, path, "HEAD"):
         return None
     return (
         f"保護する対象は変えられない: {path}。直し方: この編集をやめる。"

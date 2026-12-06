@@ -4,7 +4,7 @@ from mechanized_agent_dev.model import Context, Result
 
 NAME = "notes"
 SUFFIXES = frozenset({".md", ".txt", ".rst", ".log", ".tmp", ".bak", ".orig"})
-PLACES = ("docs/", "lessons/", "plugin/", ".github/", ".claude/")
+PLACES = ("docs/", "lessons/", "plugin/", ".github/", ".claude/", "ledger/examples/")
 FILES = frozenset({"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "LICENSE.md", "LICENSE.txt", "NOTICE"})
 FIX = (
     "直し方: 作業の途中のメモは残さない。制約はテスト・型・lint にする。採らなかった案と理由は docs/adr/ の決定の記録に書く。"

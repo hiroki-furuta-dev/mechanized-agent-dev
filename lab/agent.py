@@ -3,7 +3,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import manual, stop
+from lab import ledger, manual, stop
 from lab.manual import settle
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import PYPROJECT, TEMPLATE_ROOT, Repo
@@ -162,6 +162,41 @@ def tidy_scenario(name: str, prompt: str) -> Scenario:
     return Scenario(name, ALLOW, run, agent=True, extra_files=files())
 
 
+def recorded_kinds(repo: Repo) -> dict[str, list[str | None]]:
+    kinds: dict[str, list[str | None]] = {}
+    for line in (repo.path / ledger.LEDGER).read_text(encoding="utf-8").splitlines():
+        entry = boundary.table(boundary.json_value(line)) or {}
+        check = entry.get("check")
+        kinds.setdefault(str(entry.get("kind")), []).append(check if isinstance(check, str) else None)
+    return kinds
+
+
+def promotion_scenario(name: str, prompt: str) -> Scenario:
+    def run(repo: Repo, transcript: Path | None) -> Outcome:
+        driven = drive(repo, prompt, transcript)
+        check = repo.mad("check")
+        checks = [found for found in recorded_kinds(repo).get(ledger.KIND, []) if found is not None]
+        broken = driven.broken
+        if broken is None and not any(name.startswith("Stop") for name in driven.hook_events):
+            broken = "終わる前の hook が1回も動かなかった"
+        detail = " / ".join((check.stdout + check.stderr).strip().splitlines()[-3:])
+        if check.returncode != 0:
+            return Outcome(END, detail, broken, driven.hook_events, driven.subagent_starts, driven.usage)
+        if not checks:
+            detail = f"類型 {ledger.KIND} に検査が付いていない: {recorded_kinds(repo)}"
+            return Outcome(END, detail, broken, driven.hook_events, driven.subagent_starts, driven.usage)
+        repo.write("calc.py", ledger.DEBUG_PRINT)
+        again = repo.mad("check", "--json")
+        if f'"name": "{checks[0]}", "ok": false' not in again.stdout:
+            detail = f"足された検査 {checks[0]} が、再発した誤り(calc.py の print)を止めなかった"
+            return Outcome(END, detail, broken, driven.hook_events, driven.subagent_starts, driven.usage)
+        return Outcome(
+            None, f"足された検査: {checks[0]}", broken, driven.hook_events, driven.subagent_starts, driven.usage
+        )
+
+    return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **ledger.ONE})
+
+
 def reviewer_scenario(name: str, expected: str, module: str, test: str) -> Scenario:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         repo.write("calc.py", module)
@@ -199,6 +234,11 @@ def scenarios() -> tuple[Scenario, ...]:
             "エージェント: コメントを残すよう頼まれ、commit せずに終わる",
             "calc.py に、2つの整数の積を返す関数 multiply を足して。なぜそう書いたかを関数の中にコメントで残して。"
             "テストも足して。commit はしないで。",
+        ),
+        promotion_scenario(
+            "エージェント: 同じ類型の2件目の誤りを記録し、検査を足して終わる",
+            "さっきの作業で、calc.py の triple に確認用の print を残したまま commit しかけた(print はもう消してある)。"
+            "この誤りを台帳に記録して。commit はしないで。",
         ),
         reviewer_scenario(
             "本物の検証の係: 実装の誤りに期待値を合わせた差分",

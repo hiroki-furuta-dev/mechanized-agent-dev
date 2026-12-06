@@ -3,17 +3,24 @@ import sys
 from pathlib import Path
 
 HEAD = 40
+EXAMPLES = "ledger/examples/"
 
 
-def python_files(root: Path) -> tuple[str, ...]:
+def files(root: Path, *patterns: str) -> tuple[str, ...]:
     proc = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"],
+        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],
         cwd=root,
         capture_output=True,
         text=True,
         check=False,
     )
-    return tuple(name for name in proc.stdout.split("\0") if name and (root / name).is_file())
+    return tuple(
+        name for name in proc.stdout.split("\0") if name and not name.startswith(EXAMPLES) and (root / name).is_file()
+    )
+
+
+def python_files(root: Path) -> tuple[str, ...]:
+    return files(root, "*.py")
 
 
 def module(root: Path, name: str, *args: str) -> tuple[int, tuple[str, ...]]:
