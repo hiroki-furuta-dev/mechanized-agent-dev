@@ -10,6 +10,7 @@ from mechanized_agent_dev.checks import (
     python_comments,
     python_lint,
     python_test_first,
+    python_test_settings,
     python_test_strength,
     python_tests,
     python_types,
@@ -31,11 +32,16 @@ LANGUAGE: dict[str, dict[str, Check]] = {
         python_types.NAME: python_types.run,
         python_comments.NAME: python_comments.run,
         python_test_strength.NAME: python_test_strength.run,
+        python_test_settings.NAME: python_test_settings.run,
         python_tests.NAME: python_tests.run,
         python_test_first.NAME: python_test_first.run,
     },
 }
 
+EMPTY = (
+    "実行した検査が0件だった。直し方: 検査の対象(テスト、変更したファイル)がある状態で実行する。"
+    "テストが無いなら tests/ に足す"
+)
 FAST = frozenset({python_lint.LINT_NAME, python_types.NAME})
 
 

@@ -1,13 +1,11 @@
 import ast
 import io
-import subprocess
-import sys
 import tarfile
 import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-from mechanized_agent_dev import gitio
+from mechanized_agent_dev import gitio, tools
 from mechanized_agent_dev.checks.python_test_strength import after_source, is_test_file
 from mechanized_agent_dev.model import Context, Result
 
@@ -42,13 +40,7 @@ def new_tests(context: Context) -> dict[str, tuple[str, set[str]]]:
 
 def passed_on(directory: Path, selected: list[str]) -> set[str]:
     report = directory / ".mad-test-first.xml"
-    subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}", *selected],
-        cwd=directory,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    tools.pytest(directory, f"--junitxml={report}", *selected, source=directory / tools.SOURCE_DIRECTORY)
     try:
         tree = ElementTree.parse(report)
     except (FileNotFoundError, ElementTree.ParseError):

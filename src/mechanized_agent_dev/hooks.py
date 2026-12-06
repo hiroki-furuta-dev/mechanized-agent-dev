@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import sys
@@ -12,6 +13,11 @@ EDIT_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 PROTECTED_BRANCHES = frozenset({"main", "master"})
 STOP = "この操作は検査を迂回するので拒否した"
 STATE_FILE = "mad-post-hook-state"
+SNAPSHOT_FILE = "mad-protected-snapshot.json"
+MOVED_FIX = (
+    "直し方: このコマンドで変えた分を、コマンドの前の中身に戻す(git diff -- <パス> で差分を見る。新しく作ったファイルなら消す)。"
+    "保護する対象の変更が要るなら、作業を止めて、変えたい中身と理由を報告に書く。保護する対象を変えるのは人だけ"
+)
 
 
 @dataclass(frozen=True)
@@ -140,6 +146,51 @@ def command_reason(call: Call) -> str | None:
     return None
 
 
+def protected_state(root: Path, entries: tuple[str, ...]) -> dict[str, str]:
+    paths: set[Path] = set()
+    for entry in entries:
+        target = root / entry
+        if entry.endswith("/") and target.is_dir():
+            paths.update(path for path in target.rglob("*") if path.is_file())
+        elif target.is_file():
+            paths.add(target)
+    state = {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    for name in gitio.tracked_at(root, "HEAD", *protected.GROWING):
+        target = root / name
+        state[name] = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
+    return state
+
+
+def remember_protected(call: Call) -> None:
+    try:
+        state = protected_state(call.root, config.load(call.root).protected)
+        path = Path(gitio.git_dir(call.root)) / SNAPSHOT_FILE
+        path.write_text(json.dumps(state), encoding="utf-8")
+    except (ConfigError, gitio.GitError, OSError):
+        return
+
+
+def changed_since_head(root: Path, entries: tuple[str, ...]) -> list[str]:
+    return [
+        name
+        for name in gitio.changed_worktree(root)
+        if protected.is_protected(name, entries) or protected.is_settled(root, name, "HEAD")
+    ]
+
+
+def protected_changes(call: Call) -> list[str]:
+    try:
+        entries = config.load(call.root).protected
+        now = protected_state(call.root, entries)
+        path = Path(gitio.git_dir(call.root)) / SNAPSHOT_FILE
+        before = boundary.table(boundary.json_value(path.read_text(encoding="utf-8"))) if path.is_file() else None
+        if before is None:
+            return sorted(changed_since_head(call.root, entries))
+    except (ConfigError, gitio.GitError, OSError, json.JSONDecodeError):
+        return []
+    return sorted(name for name in before.keys() | now.keys() if before.get(name) != now.get(name))
+
+
 def fingerprint(root: Path) -> str:
     changed = [name for name in gitio.changed_worktree(root) if name.endswith(".py")]
     stats = [(name, (root / name).stat()) for name in sorted(changed) if (root / name).is_file()]
@@ -174,10 +225,31 @@ def pre(text: str) -> int:
         return 0
     reason = edit_reason(call) if call.tool in EDIT_TOOLS else command_reason(call) if call.tool == "Bash" else None
     if reason is None:
+        if call.tool == "Bash":
+            remember_protected(call)
         return 0
     decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
     print(json.dumps({"hookSpecificOutput": decision}, ensure_ascii=False))
     return 0
+
+
+def fast_failures(call: Call) -> list[str] | None:
+    try:
+        loaded = config.load(call.root)
+        selected = checks.selected(loaded, fast=True)
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        return None
+    context = Context(call.root, loaded, (), False, frozenset(selected))
+    results = [run(context) for run in selected.values()]
+    failed = [result for result in results if not result.ok]
+    if not failed:
+        return [checks.EMPTY] if sum(result.count for result in results) == 0 else []
+    lines = [
+        line for result in failed for line in (f"NG {result.name}", *(f"    {message}" for message in result.messages))
+    ]
+    advice = lessons.advice(call.root, "\n".join(message for result in failed for message in result.messages), "post")
+    return [*lines, *([advice] if advice else [])]
 
 
 def post(text: str) -> int:
@@ -186,24 +258,23 @@ def post(text: str) -> int:
     except InputError as error:
         print(error, file=sys.stderr)
         return 2
-    if call is None or not needs_fast_checks(call):
+    if call is None:
         return 0
-    try:
-        loaded = config.load(call.root)
-        selected = checks.selected(loaded, fast=True)
-    except ConfigError as error:
-        print(error, file=sys.stderr)
-        return 2
-    context = Context(call.root, loaded, (), False, frozenset(selected))
-    failed = [result for result in (run(context) for run in selected.values()) if not result.ok]
-    if not failed:
+    moved = protected_changes(call) if call.tool == "Bash" else []
+    lines = [
+        f"NG {protected.NAME}",
+        *(f"    このコマンドで、保護する対象が変わった: {name}" for name in moved),
+        f"    {MOVED_FIX}",
+    ]
+    found = lines if moved else []
+    if needs_fast_checks(call):
+        failures = fast_failures(call)
+        if failures is None:
+            return 2
+        found = [*found, *failures]
+    if not found:
         return 0
-    for result in failed:
-        print(f"NG {result.name}", file=sys.stderr)
-        print("\n".join(f"    {message}" for message in result.messages), file=sys.stderr)
-    advice = lessons.advice(call.root, "\n".join(message for result in failed for message in result.messages), "post")
-    if advice:
-        print(advice, file=sys.stderr)
+    print("\n".join(found), file=sys.stderr)
     print("編集の後の検査が落ちた。次の編集で直す。終わる前に uv run mad check を実行する", file=sys.stderr)
     return 2
 

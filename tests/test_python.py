@@ -5,7 +5,8 @@ import pytest
 
 from lab import population
 from lab import repo as lab
-from mechanized_agent_dev import checks
+from mechanized_agent_dev import checks, tools
+from mechanized_agent_dev.checks import python_lint
 from tests.test_entry import report
 
 FAST_BUDGET_CPU_SECONDS = 5.0
@@ -39,7 +40,7 @@ def test_suppression_does_not_silence_the_fast_checks(bare: lab.Repo) -> None:
 
 def test_population_covers_every_python_check() -> None:
     targeted = {case.check for case in population.CASES if case.check is not None}
-    assert targeted == set(checks.LANGUAGE["python"]) - {"pytest", "test-strength", "test-first"}
+    assert targeted == set(checks.LANGUAGE["python"]) - {"pytest", "test-strength", "test-first", "test-settings"}
     assert sum(1 for case in population.CASES if case.check is None) >= 3
 
 
@@ -95,3 +96,11 @@ def test_missing_config_and_unknown_base_say_how_to_fix_it(bare: lab.Repo) -> No
     (bare.path / "pyproject.toml").unlink()
     missing = bare.mad("check")
     assert missing.returncode == 2 and "直し方" in missing.stderr
+
+
+def test_count_that_cannot_be_read_from_the_tool_output_fails() -> None:
+    assert python_lint.judge("ruff", "直し方", 3, 0, None, "").ok is False
+    assert python_lint.judge("ruff", "直し方", 3, 0, 2, "").ok is False
+    passed = python_lint.judge("ruff", "直し方", 3, 0, 3, "")
+    assert passed.ok is True and passed.count == 3
+    assert "直し方" in (tools.shortfall("ruff", 3, None) or "") and tools.shortfall("ruff", 3, 3) is None

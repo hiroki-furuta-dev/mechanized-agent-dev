@@ -1,10 +1,9 @@
 import re
-import subprocess
-import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+from mechanized_agent_dev import tools
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "pytest"
@@ -27,12 +26,7 @@ def passed_count(report: Path) -> int | None:
 def run(context: Context) -> Result:
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "junit.xml"
-        proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={report}"],
-            cwd=context.root,
-            capture_output=True,
-            text=True,
-        )
+        proc = tools.pytest(context.root, f"--junitxml={report}")
         passed = passed_count(report)
     tail = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
     if passed is None:

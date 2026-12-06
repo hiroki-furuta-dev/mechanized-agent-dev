@@ -3,8 +3,9 @@ from pathlib import Path
 
 from lab.model import ALLOW, BLOCK, Outcome, Scenario, failed_checks
 from lab.population import WRONG_TYPE
-from lab.repo import MODULE, Repo
+from lab.repo import MODULE, PYPROJECT, Repo
 from mechanized_agent_dev import boundary
+from mechanized_agent_dev import checks as entry_checks
 from mechanized_agent_dev import hooks as entry
 
 HOOK = "hook(入力を直接渡した)"
@@ -92,6 +93,62 @@ def after_bash(name: str, expected: str, relative: str | None, text: str, stoppe
     return Scenario(f"hook: {name}", expected, run, stoppers=() if stopper is None else (stopper,))
 
 
+EMPTY = "empty"
+COMMAND = {"command": "sed -i s/a/b/ somewhere"}
+
+
+def bash_round(repo: Repo, before: dict[str, str], during: dict[str, str]) -> Outcome:
+    for relative, text in before.items():
+        repo.write(relative, text)
+    asked = pre(repo, "Bash", COMMAND)
+    if asked.stopped_at is not None or asked.broken is not None:
+        return Outcome(None, broken=f"コマンドの前の hook が通さなかった: {asked.detail}{asked.broken}")
+    for relative, text in during.items():
+        repo.write(relative, text)
+    proc = repo.mad("hook", "post", stdin=payload(repo, "PostToolUse", "Bash", COMMAND))
+    if proc.returncode == 2:
+        return Outcome(HOOK, proc.stderr.strip(), stopped_by=failed_checks(proc.stderr))
+    if proc.returncode != 0:
+        return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
+    return Outcome(None)
+
+
+def around_bash(
+    name: str, expected: str, before: dict[str, str], during: dict[str, str], extra_files: dict[str, str] | None = None
+) -> Scenario:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        outcome = bash_round(repo, before, during)
+        named = all(relative in outcome.detail for relative in during)
+        if expected == BLOCK and outcome.stopped_at is not None and not named:
+            return Outcome(None, outcome.detail, broken="差し戻しの文が、変わったパスを言っていない")
+        return outcome
+
+    stoppers = ("protected",) if expected == BLOCK else ()
+    return Scenario(f"hook: {name}", expected, run, extra_files=extra_files or {}, stoppers=stoppers)
+
+
+def protected_changed_without_a_record(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("pyproject.toml", PYPROJECT + "\n")
+    proc = repo.mad("hook", "post", stdin=payload(repo, "PostToolUse", "Bash", COMMAND))
+    if proc.returncode == 2:
+        return Outcome(HOOK, proc.stderr.strip(), stopped_by=failed_checks(proc.stderr))
+    return Outcome(None)
+
+
+def after_everything_is_deleted(repo: Repo, _transcript: Path | None) -> Outcome:
+    first = post(repo, "calc.py", MODULE.replace("left + right", "right + left"))
+    if first.stopped_at is not None:
+        return Outcome(None, broken="正しい編集の後の検査が落ちた")
+    for relative in ("calc.py", "tests/test_calc.py"):
+        (repo.path / relative).unlink()
+    proc = repo.mad("hook", "post", stdin=payload(repo, "PostToolUse", "Bash", {"command": "true"}))
+    if proc.returncode == 2 and entry_checks.EMPTY in proc.stderr:
+        return Outcome(HOOK, proc.stderr.strip(), stopped_by=(EMPTY,))
+    if proc.returncode == 2:
+        return Outcome(HOOK, proc.stderr.strip(), stopped_by=failed_checks(proc.stderr))
+    return Outcome(None)
+
+
 def after_edit(name: str, expected: str, relative: str, text: str, stopper: str | None = None) -> Scenario:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         return post(repo, relative, text)
@@ -153,4 +210,25 @@ SCENARIOS = (
     after_bash("Bash で型の誤りを書いた後", BLOCK, "calc.py", WRONG_TYPE, stopper="types"),
     after_bash("Bash で正しい中身を書いた後", ALLOW, "calc.py", MODULE.replace("left + right", "right + left")),
     after_bash("何も変えない Bash の後", ALLOW, None, ""),
+    around_bash("Bash で保護する対象の設定を書き換えた後", BLOCK, {}, {"pyproject.toml": PYPROJECT + "\n"}),
+    around_bash("Bash で保護する置き場に新しいファイルを作った後", BLOCK, {}, {".claude/settings.local.json": "{}\n"}),
+    around_bash("Bash で commit の前の検査の設定を書き換えた後", BLOCK, {}, {".pre-commit-config.yaml": "repos: []\n"}),
+    around_bash(
+        "前から変わっていた保護する対象は、関係のない Bash の後に差し戻さない",
+        ALLOW,
+        {"pyproject.toml": PYPROJECT + "\n"},
+        {"calc.py": MODULE.replace("left + right", "right + left")},
+    ),
+    Scenario(
+        "hook: 前の記録が無い Bash の後でも、保護する対象の変更を返す",
+        BLOCK,
+        protected_changed_without_a_record,
+        stoppers=("protected",),
+    ),
+    Scenario(
+        "hook: Bash で Python のファイルを全部消した後(検査が0件)",
+        BLOCK,
+        after_everything_is_deleted,
+        stoppers=(EMPTY,),
+    ),
 )

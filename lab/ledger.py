@@ -232,5 +232,11 @@ SCENARIOS = (
         extra_files=PROMOTED,
         stoppers=("protected-edit",),
     ),
+    hooks.around_bash(
+        "Bash で既にある検査を書き換えた後", BLOCK, {}, {SCRIPT_PATH: BLIND_SCRIPT}, extra_files=PROMOTED
+    ),
+    hooks.around_bash(
+        "Bash で新しい検査を足した後", ALLOW, {}, {"checks/no_wrong_rounding.py": BLIND_SCRIPT}, extra_files=PROMOTED
+    ),
     Scenario("hook: 新しい検査を Write で足す", ALLOW, write_new_check, extra_files=PROMOTED),
 )

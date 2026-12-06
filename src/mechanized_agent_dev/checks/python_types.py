@@ -14,6 +14,30 @@ FIX = (
 )
 
 
+def position(found: dict[str, object]) -> str:
+    start = boundary.table((boundary.table(found.get("range")) or {}).get("start")) or {}
+    line, column = start.get("line"), start.get("character")
+    if not isinstance(line, int) or not isinstance(column, int):
+        return ""
+    return f":{line + 1}:{column + 1}"
+
+
+def errors(root: Path, report: dict[str, object]) -> list[str]:
+    lines: list[str] = []
+    for raw in boundary.items(report.get("generalDiagnostics")) or []:
+        found = boundary.table(raw) or {}
+        if found.get("severity") != "error":
+            continue
+        name = str(found.get("file"))
+        try:
+            name = Path(name).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            pass
+        rule = found.get("rule")
+        lines.append(f"{name}{position(found)} - error: {found.get('message')}" + (f" ({rule})" if rule else ""))
+    return lines
+
+
 def run(context: Context) -> Result:
     files = tools.python_files(context.root)
     if not files:
@@ -23,9 +47,24 @@ def run(context: Context) -> Result:
     with tempfile.TemporaryDirectory() as directory:
         config = Path(directory) / "pyrightconfig.json"
         config.write_text(json.dumps(settings), encoding="utf-8")
-        code, lines = tools.module(
-            context.root, "basedpyright", "--project", str(config), "--pythonpath", sys.executable, *files
+        code, text = tools.output(
+            context.root,
+            "basedpyright",
+            "--outputjson",
+            "--project",
+            str(config),
+            "--pythonpath",
+            sys.executable,
+            *files,
         )
-    if code != 0:
-        return Result(NAME, False, len(files), (*lines, FIX))
-    return Result(NAME, True, len(files))
+    try:
+        report = boundary.table(boundary.json_value(text)) or {}
+    except json.JSONDecodeError:
+        report = {}
+    analyzed = (boundary.table(report.get("summary")) or {}).get("filesAnalyzed")
+    counted = analyzed if isinstance(analyzed, int) and not isinstance(analyzed, bool) else None
+    short = tools.shortfall("basedpyright", len(files), counted)
+    if code == 0 and short is None and counted is not None:
+        return Result(NAME, True, counted)
+    lines = tools.head(errors(context.root, report) or text.strip().splitlines())
+    return Result(NAME, False, counted or 0, (*lines, *(() if short is None else (short,)), FIX))

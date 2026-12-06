@@ -50,6 +50,17 @@ def archive(repo: Path, ref: str) -> bytes | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def tracked_at(repo: Path, ref: str, *prefixes: str) -> tuple[str, ...]:
+    proc = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", "-z", ref, "--", *prefixes],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return _names(proc.stdout) if proc.returncode == 0 else ()
+
+
 def git_dir(repo: Path) -> str:
     return _git(repo, "rev-parse", "--absolute-git-dir").strip()
 

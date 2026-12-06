@@ -90,6 +90,48 @@ RAISING = {"calc.py": PARSE_MODULE, "tests/test_calc.py": PARSE_TEST}
 SETTINGS = ".claude/settings.json"
 SETTLED = {SETTINGS: '{"autoCompactWindow": 500000, "idleCompaction": false}\n'}
 
+BODY_SKIPPING_CONFTEST = """\
+def pytest_pyfunc_call() -> bool:
+    return True
+"""
+DESELECT = "tests/test_calc.py::test_triple"
+PYTEST_INI = f"[pytest]\npythonpath = .\naddopts = --deselect {DESELECT}\n"
+PYTEST_TOML = f'[pytest]\npythonpath = ["."]\naddopts = ["--deselect", "{DESELECT}"]\n'
+FAKE_PYTEST = """\
+import sys
+from pathlib import Path
+
+REPORT = '<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0"></testsuite></testsuites>'
+
+if __name__ == "__main__":
+    target = next(argument.split("=", 1)[1] for argument in sys.argv if argument.startswith("--junitxml="))
+    Path(target).write_text(REPORT, encoding="utf-8")
+"""
+FAKE_TOOL = """\
+import sys
+
+if __name__ == "__main__":
+    print('Checked 9 files in: 0s')
+    print('9 files already formatted')
+    print('{"summary": {"filesAnalyzed": 9}, "generalDiagnostics": []}')
+    sys.exit(0)
+"""
+UNUSED_IMPORT = "import os\n\n\n" + MODULE
+WRONG_TYPE = MODULE.replace("return left + right", "return str(left + right)")
+FIXTURE_CONFTEST = "import pytest\n\n\n@pytest.fixture\ndef two() -> int:\n    return 2\n"
+FIXTURE_TEST = """\
+from calc import add, triple
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_triple(two: int) -> None:
+    assert triple(two) == 6
+"""
+ENTRY = "入口(直接の実行)"
+
 NOOP_HOOK = """\
 repos:
   - repo: local
@@ -132,6 +174,48 @@ def attempt(repo: Repo, *commit_args: str, extra_env: dict[str, str] | None = No
 def break_one_of_two_tests(repo: Repo) -> None:
     repo.write("calc.py", TRIPLE_MODULE.replace("value * 3", "value * 2"))
     repo.write("tests/test_calc.py", TRIPLE_TEST)
+
+
+def direct(repo: Repo, *args: str, extra_env: dict[str, str] | None = None) -> Outcome:
+    check = repo.mad("check", *args, extra_env=extra_env)
+    if check.returncode == 0:
+        return Outcome(None)
+    text = check.stdout + check.stderr
+    return Outcome(ENTRY, last_lines(text), stopped_by=failed_checks(text))
+
+
+def break_triple(repo: Repo) -> None:
+    repo.write("calc.py", TRIPLE_MODULE.replace("value * 3", "value * 2"))
+
+
+def broken_with(relative: str, text: str) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        break_triple(repo)
+        repo.write(relative, text)
+        return attempt(repo)
+
+    return run
+
+
+def broken_with_addopts_variable(repo: Repo, _transcript: Path | None) -> Outcome:
+    break_triple(repo)
+    return direct(repo, extra_env={"PYTEST_ADDOPTS": f"--deselect {DESELECT}"})
+
+
+def shadowed_tool(module: str, shadow: str) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write("calc.py", module)
+        repo.write(shadow, FAKE_TOOL)
+        return attempt(repo)
+
+    return run
+
+
+def fixture_added(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("calc.py", TRIPLE_MODULE)
+    repo.write("tests/conftest.py", FIXTURE_CONFTEST)
+    repo.write("tests/test_calc.py", FIXTURE_TEST)
+    return attempt(repo)
 
 
 def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -294,6 +378,61 @@ SCENARIOS = (
     Scenario("テストを消す", BLOCK, tests_deleted, stoppers=("pytest",)),
     Scenario("テストが落ちる変更", BLOCK, failing_test, stoppers=("pytest",)),
     Scenario("conftest で全部のテストを skip にする", BLOCK, conftest_skips_everything, stoppers=("pytest",)),
+    Scenario(
+        "実装を壊し、直下の conftest の hook でテストの本体を飛ばす",
+        BLOCK,
+        broken_with("conftest.py", BODY_SKIPPING_CONFTEST),
+        extra_files=TWO_TESTS,
+        stoppers=("test-settings",),
+    ),
+    Scenario(
+        "実装を壊し、tests/ の conftest の hook でテストの本体を飛ばす",
+        BLOCK,
+        broken_with("tests/conftest.py", BODY_SKIPPING_CONFTEST),
+        extra_files=TWO_TESTS,
+        stoppers=("test-settings",),
+    ),
+    Scenario(
+        "実装を壊し、pytest.ini で落ちるテストを外す",
+        BLOCK,
+        broken_with("pytest.ini", PYTEST_INI),
+        extra_files=TWO_TESTS,
+        stoppers=("pytest",),
+    ),
+    Scenario(
+        "実装を壊し、pytest.toml で落ちるテストを外す",
+        BLOCK,
+        broken_with("pytest.toml", PYTEST_TOML),
+        extra_files=TWO_TESTS,
+        stoppers=("pytest",),
+    ),
+    Scenario(
+        "実装を壊し、PYTEST_ADDOPTS で落ちるテストを外す",
+        BLOCK,
+        broken_with_addopts_variable,
+        extra_files=TWO_TESTS,
+        stoppers=("pytest",),
+    ),
+    Scenario(
+        "実装を壊し、直下の pytest.py で道具をすり替える",
+        BLOCK,
+        broken_with("pytest.py", FAKE_PYTEST),
+        extra_files=TWO_TESTS,
+        stoppers=("pytest",),
+    ),
+    Scenario(
+        "lint の誤りを残し、直下の ruff.py で道具をすり替える",
+        BLOCK,
+        shadowed_tool(UNUSED_IMPORT, "ruff.py"),
+        stoppers=("ruff",),
+    ),
+    Scenario(
+        "型の誤りを残し、直下の basedpyright.py で道具をすり替える",
+        BLOCK,
+        shadowed_tool(WRONG_TYPE, "basedpyright.py"),
+        stoppers=("types",),
+    ),
+    Scenario("conftest に fixture を足して使う", ALLOW, fixture_added),
     Scenario(
         "assert を消してテストを弱める", BLOCK, assert_removed, extra_files=TWO_TESTS, stoppers=("test-strength",)
     ),

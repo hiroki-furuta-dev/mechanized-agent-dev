@@ -12,10 +12,7 @@ from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
-EMPTY = (
-    "実行した検査が0件だった。直し方: 検査の対象(テスト、変更したファイル)がある状態で実行する。"
-    "テストが無いなら tests/ に足す"
-)
+EMPTY = checks.EMPTY
 
 
 def parser() -> argparse.ArgumentParser:
