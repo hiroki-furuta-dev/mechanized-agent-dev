@@ -18,7 +18,14 @@ def test_ci_calls_only_the_entry() -> None:
     runs = [
         line.split(":", 1)[1].strip() for line in read(".github/workflows/check.yml").splitlines() if "- run:" in line
     ]
-    assert runs == [f'{ENTRY} --base "$BASE"']
+    assert runs == [f'{ENTRY} --base "$BASE"'] * 2
+
+
+def test_only_the_second_ci_job_lets_protected_changes_pass() -> None:
+    workflow = read(".github/workflows/check.yml")
+    gate, informative = workflow.split("  check-without-protected:")
+    assert "MAD_ALLOW_PROTECTED" not in gate
+    assert informative.count('MAD_ALLOW_PROTECTED: "1"') == 1
 
 
 def test_ci_job_has_no_condition_that_could_skip_it() -> None:
