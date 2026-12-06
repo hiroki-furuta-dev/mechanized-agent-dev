@@ -1,0 +1,10 @@
+repos:
+  - repo: local
+    hooks:
+      - id: mad-check
+        name: mad check
+        entry: uv run mad check --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true

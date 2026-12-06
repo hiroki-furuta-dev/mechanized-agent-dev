@@ -1,0 +1,32 @@
+[project]
+name = "mechanized-agent-dev"
+version = "0.0.1"
+description = "Deterministic checks for agent-driven development"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+mad = "mechanized_agent_dev.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "prek>=0.6",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.mad]
+language = "python"
+protected = [
+    "uv.lock",
+    ".pre-commit-config.yaml",
+    ".github/",
+    "AGENTS.md",
+]
