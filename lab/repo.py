@@ -118,6 +118,7 @@ def create(
     repo.write("ledger/errors.jsonl", "")
     repo.write("calc.py", MODULE)
     repo.write("tests/test_calc.py", TEST)
+    repo.write(".gitignore", "__pycache__/\n")
     shutil.copyfile(TEMPLATE_ROOT / HOOK_CONFIG, path / HOOK_CONFIG)
     for relative, text in (extra_files or {}).items():
         repo.write(relative, text)

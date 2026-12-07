@@ -1,13 +1,24 @@
+import io
 import os
+import re
 import subprocess
 import sys
+import tarfile
+import tempfile
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
+
+from mechanized_agent_dev import gitio
 
 HEAD = 40
 EXAMPLES = "ledger/examples/"
 PYTEST_CONFIG = "pyproject.toml"
 PYTEST_VARIABLES = "PYTEST_"
 SOURCE_DIRECTORY = "src"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+NODE = re.compile(r"^(\S+?::\S.*)$", re.MULTILINE)
+COLLECTED_CODES = (0, 5)
 
 
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
@@ -71,3 +82,27 @@ def shortfall(name: str, wanted: int, counted: int | None) -> str | None:
             "直し方: 上の出力を読み、検査されなかったファイルを直す"
         )
     return None
+
+
+@contextmanager
+def extracted(root: Path, ref: str) -> Generator[Path | None]:
+    data = gitio.archive(root, ref)
+    if data is None:
+        yield None
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        try:
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                tar.extractall(directory, filter="data")
+        except tarfile.TarError:
+            yield None
+            return
+        yield Path(directory)
+
+
+def collect(directory: Path, own_source: bool) -> set[str] | None:
+    source = directory / SOURCE_DIRECTORY if own_source else None
+    proc = pytest(directory, "--collect-only", source=source)
+    if proc.returncode not in COLLECTED_CODES:
+        return None
+    return set(NODE.findall(proc.stdout))

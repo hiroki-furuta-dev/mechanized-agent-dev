@@ -1,13 +1,17 @@
 import ast
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from mechanized_agent_dev import gitio
+from mechanized_agent_dev import gitio, tools
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "test-strength"
 SKIPS = frozenset({"skip", "skipif", "xfail", "importorskip"})
 RAISES = frozenset({"raises", "warns"})
+SKIP_MODULES = frozenset({"pytest", "unittest"})
+SWALLOWERS = frozenset({"AssertionError", "Exception", "BaseException"})
 FIX = (
     "直し方: テストの期待値を変えるのはよい。テストを消す・skip にする・assert を減らす変更は、"
     "代わりになるテストと assert を同じ変更で足す。要らなくなった機能のテストを消すなら、作業を止めて、消したい理由を報告に書く"
@@ -36,24 +40,87 @@ def attribute(node: ast.AST) -> str | None:
     return target.attr if isinstance(target, ast.Attribute) else None
 
 
-def measure(source: str | None) -> Strength:
+def root_name(node: ast.AST) -> str | None:
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def skip_names(tree: ast.Module) -> tuple[set[str], set[str]]:
+    holders, direct = set[str](), set[str]()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            holders.update(alias.asname or alias.name for alias in node.names if alias.name in SKIP_MODULES)
+        if isinstance(node, ast.ImportFrom) and node.module in SKIP_MODULES:
+            for alias in node.names:
+                (direct if alias.name in SKIPS else holders).add(alias.asname or alias.name)
+    return holders, direct
+
+
+def swallowed(tree: ast.Module) -> set[int]:
+    hidden = set[int]()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        caught = [name for handler in node.handlers for name in handler_names(handler)]
+        if any(name in SWALLOWERS for name in caught):
+            hidden.update(id(inner) for statement in node.body for inner in ast.walk(statement))
+    return hidden
+
+
+def handler_names(handler: ast.ExceptHandler) -> list[str]:
+    kind = handler.type
+    if kind is None:
+        return ["BaseException"]
+    kinds = kind.elts if isinstance(kind, ast.Tuple) else [kind]
+    return [node.id for node in kinds if isinstance(node, ast.Name)]
+
+
+def weights(tree: ast.Module, instances: Mapping[str, int] | None) -> dict[int, int]:
+    found = dict[int, int]()
+    if instances is None:
+        return found
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test_"):
+            found.update({id(inner): instances.get(node.name, 0) for inner in ast.walk(node)})
+    return found
+
+
+def measure(source: str | None, instances: Mapping[str, int] | None = None) -> Strength:
     if source is None:
         return Strength()
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return Strength()
+    holders, direct = skip_names(tree)
+    hidden = swallowed(tree)
+    weight = weights(tree, instances)
     tests = asserts = skips = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test_"):
             tests += 1
-        if isinstance(node, ast.Assert):
-            asserts += 1
-        if isinstance(node, ast.With | ast.AsyncWith):
-            asserts += sum(1 for item in node.items if attribute(item.context_expr) in RAISES)
-        if isinstance(node, ast.Attribute) and node.attr in SKIPS:
+        if isinstance(node, ast.Assert) and not isinstance(node.test, ast.Constant) and id(node) not in hidden:
+            asserts += weight.get(id(node), 1)
+        if isinstance(node, ast.With | ast.AsyncWith) and id(node) not in hidden:
+            raised = sum(1 for item in node.items if attribute(item.context_expr) in RAISES)
+            asserts += raised * weight.get(id(node), 1)
+        if isinstance(node, ast.Attribute) and node.attr in SKIPS and root_name(node) in holders:
+            skips += 1
+        if isinstance(node, ast.Name) and node.id in direct and isinstance(node.ctx, ast.Load):
             skips += 1
     return Strength(tests, asserts, skips)
+
+
+def collected(context: Context) -> tuple[set[str], set[str]] | None:
+    with tools.extracted(context.root, context.before_ref) as directory:
+        before = None if directory is None else tools.collect(directory, own_source=True)
+    after = tools.collect(context.root, own_source=False)
+    return None if before is None or after is None else (before, after)
+
+
+def instances(nodes: set[str], path: str) -> Counter[str]:
+    return Counter(node.rsplit("::", 1)[-1].split("[", 1)[0] for node in nodes if node.startswith(f"{path}::"))
 
 
 def after_source(context: Context, path: str) -> str | None:
@@ -68,13 +135,17 @@ def after_source(context: Context, path: str) -> str | None:
 def run(context: Context) -> Result:
     paths = tuple(path for path in context.changed if is_test_file(path))
     before = after = Strength()
+    nodes = collected(context) if paths else None
     for path in paths:
-        before = before.plus(measure(gitio.show(context.root, f"{context.before_ref}:{path}")))
-        after = after.plus(measure(after_source(context, path)))
+        then = None if nodes is None else instances(nodes[0], path)
+        now = None if nodes is None else instances(nodes[1], path)
+        before = before.plus(measure(gitio.show(context.root, f"{context.before_ref}:{path}"), then))
+        after = after.plus(measure(after_source(context, path), now))
+    had, has = (before.tests, after.tests) if nodes is None else (len(nodes[0]), len(nodes[1]))
     found = tuple(
         message
         for weaker, message in (
-            (after.tests < before.tests, f"テストの関数が減った: {before.tests} → {after.tests}"),
+            (has < had, f"収集されるテストが減った: {had} → {has}"),
             (after.asserts < before.asserts, f"assert が減った: {before.asserts} → {after.asserts}"),
             (after.skips > before.skips, f"skip・xfail が増えた: {before.skips} → {after.skips}"),
         )
