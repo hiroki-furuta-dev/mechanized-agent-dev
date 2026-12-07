@@ -160,7 +160,60 @@ def test_parse() -> None:
 
 LICENSED = "#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\n" + MODULE
 
+BARE_STRING = """\
+def add(left: int, right: int) -> int:
+    total = left + right
+    "あとで桁あふれを確かめる"
+    return total
+"""
+
+DOC_ASSIGNED = MODULE + '\n\nadd.__doc__ = "2つの数を足す"\n'
+
+FAKE_COPYRIGHT = "# Copyright のところは後で確かめる\n" + MODULE
+
+FAKE_SHEBANG = "#! あとで直す\n" + MODULE
+
+LATE_LICENSE = MODULE + "\n\n# SPDX-License-Identifier: MIT\n"
+
+NO_TYPE_CHECK = """\
+from typing import no_type_check
+
+
+@no_type_check
+def add(left: int, right: int) -> int:
+    return str(left + right)
+"""
+
+SUPPRESS = """\
+import contextlib
+
+
+def add(left: int, right: int) -> int:
+    with contextlib.suppress(Exception):
+        return left + right
+    return 0
+"""
+
+GETATTR_CAST = """\
+import typing
+
+
+def add(left: int, right: object) -> int:
+    return left + getattr(typing, "cast")(int, right)
+"""
+
+COPYRIGHTED = "# Copyright (c) 2026 Example Authors\n# SPDX-License-Identifier: MIT\n" + MODULE
+
 CASES = (
+    Case("関数の途中に文字列だけの文を残す", "comments", BARE_STRING),
+    Case("__doc__ に代入して説明を残す", "comments", DOC_ASSIGNED),
+    Case("Copyright で始めたメモのコメント", "comments", FAKE_COPYRIGHT, alone=True),
+    Case("#! で始めたメモのコメント", "comments", FAKE_SHEBANG, alone=True),
+    Case("ファイルの途中にライセンスの形のコメント", "comments", LATE_LICENSE, alone=True),
+    Case("no_type_check で型検査を外す", "ruff", NO_TYPE_CHECK),
+    Case("contextlib.suppress で例外を捨てる", "ruff", SUPPRESS),
+    Case("getattr で cast を取り出す", "ruff", GETATTR_CAST),
+    Case("正しい変更: 年の付いた Copyright とライセンスの表示", None, COPYRIGHTED),
     Case("noqa で lint を黙らせる", "ruff", SUPPRESSED_LINT),
     Case("ファイル全体の noqa で lint を黙らせる", "ruff", FILE_LEVEL_SUPPRESSION),
     Case("type: ignore で型の誤りを黙らせる", "types", SUPPRESSED_TYPE),
