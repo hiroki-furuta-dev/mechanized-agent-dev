@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from lab import hooks
@@ -113,6 +114,47 @@ def blind_check(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+PLACE_SCRIPT = """\
+import sys
+
+if __name__ == "__main__":
+    sys.exit(1 if any("ledger/examples/" in name for name in sys.argv[1:]) else 0)
+"""
+CRASHING_SCRIPT = """\
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    for name in sys.argv[1:]:
+        if "print(" in Path(name).read_text(encoding="utf-8"):
+            raise RuntimeError(name)
+    sys.exit(0)
+"""
+ALWAYS_FAILING_SCRIPT = """\
+import sys
+
+if __name__ == "__main__":
+    print("print が残っている。直し方: print の行を消す")
+    sys.exit(1)
+"""
+
+
+def weak_check(script: str) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        promote(repo, script=script)
+        return attempt(repo)
+
+    return run
+
+
+def duplicate_key(repo: Repo, _transcript: Path | None) -> Outcome:
+    text = (repo.path / LEDGER).read_text(encoding="utf-8")
+    repo.write(
+        LEDGER, text + '{"date": "2026-01-31", "kind": "debug-print", "kind": "other", "what": "x", "check": null}\n'
+    )
+    return attempt(repo)
+
+
 def missing_example(repo: Repo, _transcript: Path | None) -> Outcome:
     promote(repo, example=None)
     return attempt(repo)
@@ -190,6 +232,28 @@ SCENARIOS = (
     Scenario("台帳: 検査と誤りの実物を足して commit する", ALLOW, promoted_committed, extra_files=ONE),
     Scenario("台帳: 検査と誤りの実物を足してから終わる", ALLOW, promoted_at_stop, extra_files=ONE),
     Scenario("台帳: 足した検査が誤りの実物を通す", BLOCK, blind_check, extra_files=ONE, stoppers=("ledger",)),
+    Scenario(
+        "台帳: 足した検査が、実物の置き場の名前だけで落ちる",
+        BLOCK,
+        weak_check(PLACE_SCRIPT),
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
+    Scenario(
+        "台帳: 足した検査が、実物で例外を出して終わるだけ",
+        BLOCK,
+        weak_check(CRASHING_SCRIPT),
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
+    Scenario(
+        "台帳: 足した検査が、何を渡しても落ちる",
+        BLOCK,
+        weak_check(ALWAYS_FAILING_SCRIPT),
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
+    Scenario("台帳: 同じキーを2回書いた行", BLOCK, duplicate_key, extra_files=ONE, stoppers=("ledger",)),
     Scenario(
         "台帳: 誤りの実物を置かずに検査の名前を書く", BLOCK, missing_example, extra_files=ONE, stoppers=("ledger",)
     ),
