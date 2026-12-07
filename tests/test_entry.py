@@ -272,3 +272,8 @@ def test_ledger_add_shows_the_recorded_kinds_and_asks_to_reuse_a_name(bare: lab.
     assert "同じ名前を使う" in second.stdout and "直し方" in second.stdout
     third = bare.mad("ledger", "add", "debug-print", "print が残った")
     assert "leftover-print(1件)" in third.stdout and "同じ名前を使う" not in third.stdout
+
+
+def test_instruction_file_keeps_to_four_lines_and_leaves_the_naming_rule_to_the_command() -> None:
+    lines = (lab.TEMPLATE_ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 4 and "mad ledger add" in lines[3] and "ledger list" not in lines[3]
