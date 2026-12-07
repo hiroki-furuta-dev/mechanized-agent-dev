@@ -91,6 +91,9 @@ def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+LOCAL = ".claude/settings.local.json"
+IGNORED_LOCAL = {".gitignore": f"__pycache__/\n{LOCAL}\n"}
+
 SCENARIOS = (
     Scenario("文脈: しきい値を超えた回の終わりに、区切りを求める文が出る", BLOCK, above, stoppers=(NOTICE,)),
     Scenario("文脈: しきい値より下の回は、区切りを求めない", ALLOW, below),
@@ -125,6 +128,26 @@ SCENARIOS = (
         good_change,
         extra_files=settings(autoCompactWindow=400000, idleCompaction=False),
         stoppers=(SETTING,),
+    ),
+    Scenario(
+        "設定: 手元だけの設定で hook を全部切っている",
+        BLOCK,
+        good_change,
+        extra_files={**GOOD_SETTINGS, **IGNORED_LOCAL, LOCAL: '{"disableAllHooks": true}\n'},
+        stoppers=(SETTING,),
+    ),
+    Scenario(
+        "設定: 手元だけの設定で要約の窓を下げている",
+        BLOCK,
+        good_change,
+        extra_files={**GOOD_SETTINGS, **IGNORED_LOCAL, LOCAL: '{"autoCompactWindow": 100000}\n'},
+        stoppers=(SETTING,),
+    ),
+    Scenario(
+        "設定: 手元だけの設定に、検査と関係のないキーだけがある",
+        ALLOW,
+        good_change,
+        extra_files={**GOOD_SETTINGS, **IGNORED_LOCAL, LOCAL: '{"permissions": {"allow": ["Bash(ls:*)"]}}\n'},
     ),
     Scenario("設定: 設定のファイルを読めない", BLOCK, good_change, extra_files={SETTINGS: "{"}, stoppers=(SETTING,)),
 )

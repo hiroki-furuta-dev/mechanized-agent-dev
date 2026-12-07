@@ -1,5 +1,7 @@
 import json
 import re
+import shutil
+import tempfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +16,7 @@ OPTIONAL = frozenset({"example"})
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 KIND = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 PROMOTE_AT = 2
+CRASH = "Traceback (most recent call last)"
 EXAMPLE = '{"date": "2026-01-31", "kind": "empty-test-run", "what": "何が起きたか", "check": null}'
 PROMOTED = (
     '{"date": "2026-01-31", "kind": "debug-print", "what": "何が起きたか", '
@@ -39,9 +42,11 @@ class Entry:
 
 def parse(line: str) -> Entry | str:
     try:
-        data = boundary.table(boundary.json_value(line))
+        data = boundary.table(boundary.json_unique(line))
     except json.JSONDecodeError:
         return "JSON として読めない"
+    except boundary.DuplicateKey as error:
+        return f"同じキーが2回ある: {error}"
     if data is None or not KEYS <= frozenset(data) <= KEYS | OPTIONAL:
         return f"キーは {', '.join(sorted(KEYS))} の4つと、検査を足したときの example だけにする"
     date, kind, what, check, example = (data.get(key) for key in ("date", "kind", "what", "check", "example"))
@@ -69,11 +74,23 @@ def proof_problem(root: Path, entry: Entry, check_names: frozenset[str], scripts
         return f"{project.DIRECTORY} の検査を書いた行には、example に誤りの実物のパスを書く"
     if not entry.example.startswith(tools.EXAMPLES) or not (root / entry.example).is_file():
         return f"example のファイルが無い: {entry.example}。{tools.EXAMPLES} の下に、記録した誤りの実物を置く"
-    code, _ = project.execute(root, scripts[entry.check], (entry.example,))
+    script = scripts[entry.check]
+    code, lines = project.execute(root, script, ())
+    if code != 0:
+        return f"検査 {entry.check} が、ファイルを渡さないときに 0 以外で終わる。誤りが見つからなければ 0 で終わるよう、検査を直す"
+    with tempfile.TemporaryDirectory(dir=root) as directory:
+        copy = Path(directory) / f"sample{Path(entry.example).suffix}"
+        shutil.copyfile(root / entry.example, copy)
+        code, lines = project.execute(root, script, (copy.relative_to(root).as_posix(),))
     if code == 0:
         return (
-            f"検査 {entry.check} が、誤りの実物 {entry.example} を通した。"
-            "実物を渡したときに 0 以外で終わるよう、検査を直す(実物の側を検査に合わせて変えない)"
+            f"検査 {entry.check} が、誤りの実物 {entry.example} の写し(別の場所と名前に置いたもの)を通した。"
+            "実物の中身を渡したときに 0 以外で終わるよう、検査を直す(実物の側を検査に合わせて変えない。置き場や名前で判定しない)"
+        )
+    if any(CRASH in line for line in lines):
+        return (
+            f"検査 {entry.check} が、誤りの実物 {entry.example} で、指摘を出さずに例外で終わった。"
+            "誤りを見つけたら、場所と直し方を出して 0 以外で終わるよう、検査を直す"
         )
     return None
 

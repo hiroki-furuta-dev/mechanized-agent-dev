@@ -260,11 +260,11 @@ def test_handoff_tokens_must_be_a_positive_integer(bare: lab.Repo) -> None:
 
 
 def test_lessons_command_prints_only_the_matching_lesson(bare: lab.Repo) -> None:
-    bare.write("lessons/a.md", "pattern: ERR_A\n\nA の回復の手順\n")
-    bare.write("lessons/b.md", "pattern: ERR_B\n\nB の回復の手順\n")
-    matched = bare.mad("lessons", stdin="x ERR_B y")
+    bare.write("lessons/a.md", "pattern: ERR_ALPHA_FAILED\n\nA の回復の手順\n")
+    bare.write("lessons/b.md", "pattern: ERR_BRAVO_FAILED\n\nB の回復の手順\n")
+    matched = bare.mad("lessons", stdin="x ERR_BRAVO_FAILED y")
     assert matched.returncode == 0 and "B の回復の手順" in matched.stdout and "A の回復の手順" not in matched.stdout
-    assert bare.mad("lessons", stdin="ERR_C").stdout == ""
+    assert bare.mad("lessons", stdin="ERR_CHARLIE_FAILED").stdout == ""
     assert '"lessons": ["b"]' in (bare.path / ".git" / "mad-lessons-shown.jsonl").read_text(encoding="utf-8")
 
 
