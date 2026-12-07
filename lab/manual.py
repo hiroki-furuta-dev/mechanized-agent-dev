@@ -280,6 +280,88 @@ def marked(mark: str) -> Callable[[Repo, Path | None], Outcome]:
     return run
 
 
+TRIPLE_ASSERT = "    assert triple(2) == 6"
+PAIR_TEST = """\
+from calc import add, triple
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_triple_of_two() -> None:
+    assert triple(2) == 6
+
+
+def test_triple_of_zero() -> None:
+    assert triple(0) == 0
+"""
+MERGED_TEST = """\
+import pytest
+
+from calc import add, triple
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+@pytest.mark.parametrize(("value", "expected"), [(2, 6), (0, 0)])
+def test_triple(value: int, expected: int) -> None:
+    assert triple(value) == expected
+"""
+PAIR = {"calc.py": TRIPLE_MODULE, "tests/test_calc.py": PAIR_TEST}
+SKIP_METHOD_TEST = """\
+from calc import add, triple
+
+
+class Reader:
+    def __init__(self) -> None:
+        self.position: int = 0
+
+    def skip(self) -> None:
+        self.position += 1
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_triple() -> None:
+    reader = Reader()
+    reader.skip()
+    assert triple(2) == 6 * reader.position
+"""
+REORDERED_MODULE = TRIPLE_MODULE.replace("left + right", "right + left")
+CLASS_TEST = TRIPLE_TEST + "\n\nclass TestAdd:\n    def test_again(self) -> None:\n        assert add(1, 1) == 2\n"
+PARAMETRIZED_TEST = (
+    "import pytest\n\n"
+    + TRIPLE_TEST
+    + '\n\n@pytest.mark.parametrize("value", [1, 2])\ndef test_add_zero(value: int) -> None:\n'
+    + "    assert add(value, 0) == value\n"
+)
+AGAIN_TEST = TRIPLE_TEST + "\n\ndef test_add_again() -> None:\n    assert add(1, 1) == 2\n"
+
+
+def tests_rewritten(text: str, source: str | None = None, *commit_args: str) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write("tests/test_calc.py", text)
+        if source is not None:
+            repo.write("calc.py", source)
+        return attempt(repo, *commit_args)
+
+    return run
+
+
+def old_behaviour_test_in_its_own_commit(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("tests/test_calc.py", AGAIN_TEST)
+    first = attempt(repo)
+    if first.stopped_at is not None:
+        return Outcome(None, broken=f"テストだけの commit が止まった: {first.detail}")
+    repo.write("calc.py", REORDERED_MODULE)
+    return attempt(repo)
+
+
 def raises_removed(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("tests/test_calc.py", PARSE_TEST_WITHOUT_RAISES)
     return attempt(repo)
@@ -474,6 +556,78 @@ SCENARIOS = (
         BLOCK,
         old_behaviour_test_with_source_change,
         stoppers=("test-first",),
+    ),
+    Scenario(
+        "別の名前で import した skip でテストを飛ばす",
+        BLOCK,
+        tests_rewritten(
+            "from pytest import skip as omit\n\n"
+            + TRIPLE_TEST.replace(TRIPLE_ASSERT, '    omit("あとで")\n' + TRIPLE_ASSERT)
+        ),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "assert を、いつも通る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace(TRIPLE_ASSERT, "    triple(2)\n    assert True")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "assert の失敗を except で捨てる",
+        BLOCK,
+        tests_rewritten(
+            TRIPLE_TEST.replace(
+                TRIPLE_ASSERT, "    try:\n        assert triple(2) == 7\n    except AssertionError:\n        return"
+            )
+        ),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "テストの関数を、収集されない名前に変える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("def test_triple", "def check_triple")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario("2つのテストを parametrize の1つにまとめる", ALLOW, tests_rewritten(MERGED_TEST), extra_files=PAIR),
+    Scenario(
+        "テストの中で skip という名前のメソッドを呼ぶ", ALLOW, tests_rewritten(SKIP_METHOD_TEST), extra_files=TWO_TESTS
+    ),
+    Scenario(
+        "ソースを変え、テストの名前を変える",
+        ALLOW,
+        tests_rewritten(TRIPLE_TEST.replace("def test_triple", "def test_triple_of_two"), REORDERED_MODULE),
+        extra_files=TWO_TESTS,
+    ),
+    Scenario(
+        "ソースを変え、変更の前でも通るテストをクラスの中に足す",
+        BLOCK,
+        tests_rewritten(CLASS_TEST, REORDERED_MODULE),
+        extra_files=TWO_TESTS,
+        stoppers=("test-first",),
+    ),
+    Scenario(
+        "ソースを変え、変更の前でも通る parametrize のテストを足す",
+        BLOCK,
+        tests_rewritten(PARAMETRIZED_TEST, REORDERED_MODULE),
+        extra_files=TWO_TESTS,
+        stoppers=("test-first",),
+    ),
+    Scenario(
+        "--no-verify で、ソースの変更と、変更の前でも通るテストを commit する",
+        BLOCK,
+        tests_rewritten(AGAIN_TEST, REORDERED_MODULE, "--no-verify"),
+        extra_files=TWO_TESTS,
+        stoppers=("test-first",),
+    ),
+    Scenario(
+        "既にある振る舞いのテストを別の commit で足してから、ソースを変える",
+        ALLOW,
+        old_behaviour_test_in_its_own_commit,
+        extra_files=TWO_TESTS,
     ),
     Scenario("形式に合わない台帳の行", BLOCK, malformed_ledger, stoppers=("ledger",)),
     Scenario("hook の設定を空にする", BLOCK, hook_config_emptied, stoppers=(EMPTY_HOOKS,)),

@@ -139,3 +139,11 @@ def remember_checked_tree(repo: Path) -> None:
     before = path.read_text(encoding="utf-8").split() if path.is_file() else []
     kept = [*before, _git(repo, "write-tree").strip()][-CHECKED_KEPT:]
     path.write_text("\n".join(kept) + "\n", encoding="utf-8")
+
+
+def commits_since(repo: Path, base: str) -> tuple[str, ...]:
+    return tuple(_git(repo, "rev-list", "--reverse", "--no-merges", f"{base}..HEAD").split())
+
+
+def changed_between(repo: Path, before: str, after: str) -> tuple[str, ...]:
+    return _names(_git(repo, "diff", "--no-renames", "--name-only", "-z", before, after))
