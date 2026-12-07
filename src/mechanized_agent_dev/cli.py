@@ -13,6 +13,10 @@ from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 EMPTY = checks.EMPTY
+UNSTAGED = (
+    "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
+    "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
+)
 
 
 def parser() -> argparse.ArgumentParser:
@@ -199,6 +203,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         before_ref, after = "HEAD", "worktree"
         if args.staged:
+            if gitio.has_unstaged(root):
+                print(UNSTAGED, file=sys.stderr)
+                return 2
             changed, after = gitio.changed_staged(root), "index"
         elif args.base:
             changed = gitio.changed_since(root, args.base)
@@ -218,6 +225,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         after=after,
     )
     ok, results, notes = run_checks(context, selected)
+    if ok and args.staged:
+        gitio.remember_checked_tree(root)
     if args.as_json:
         print(
             json.dumps(

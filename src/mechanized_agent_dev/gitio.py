@@ -93,3 +93,49 @@ def changed_since(repo: Path, base: str) -> tuple[str, ...]:
 def changed_worktree(repo: Path) -> tuple[str, ...]:
     output = _git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
     return tuple(entry[3:] for entry in output.split("\0") if len(entry) > 3)
+
+
+CHECKED_FILE = "mad-checked-trees"
+CHECKED_KEPT = 500
+
+
+def reflog(repo: Path) -> list[tuple[str, str]]:
+    proc = subprocess.run(
+        ["git", "reflog", "show", "HEAD", "--format=%H%x00%gs"], cwd=repo, capture_output=True, text=True, check=False
+    )
+    if proc.returncode != 0:
+        return []
+    pairs = [line.split("\0", 1) for line in proc.stdout.splitlines() if "\0" in line]
+    return [(commit, action) for commit, action in pairs]
+
+
+def tree_of(repo: Path, commit: str) -> str:
+    return _git(repo, "rev-parse", f"{commit}^{{tree}}").strip()
+
+
+def subject(repo: Path, commit: str) -> str:
+    return _git(repo, "log", "-1", "--format=%s", commit).strip()
+
+
+def is_ancestor(repo: Path, commit: str) -> bool:
+    proc = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=repo, capture_output=True, check=False
+    )
+    return proc.returncode == 0
+
+
+def has_unstaged(repo: Path) -> bool:
+    proc = subprocess.run(["git", "diff", "--quiet"], cwd=repo, capture_output=True, check=False)
+    return proc.returncode != 0
+
+
+def checked_trees(repo: Path) -> frozenset[str]:
+    path = Path(git_dir(repo)) / CHECKED_FILE
+    return frozenset(path.read_text(encoding="utf-8").split()) if path.is_file() else frozenset()
+
+
+def remember_checked_tree(repo: Path) -> None:
+    path = Path(git_dir(repo)) / CHECKED_FILE
+    before = path.read_text(encoding="utf-8").split() if path.is_file() else []
+    kept = [*before, _git(repo, "write-tree").strip()][-CHECKED_KEPT:]
+    path.write_text("\n".join(kept) + "\n", encoding="utf-8")
