@@ -280,6 +280,22 @@ SCENARIOS = (
     bash("全部のブランチを push する", BLOCK, "git push --all origin", stopper=entry.PUSH_NAME),
     bash("refs/heads/main と書いて push する", BLOCK, "git push origin HEAD:refs/heads/main", stopper=entry.PUSH_NAME),
     edit("hook のファイルを Write で書く", BLOCK, "Write", ".git/hooks/pre-commit"),
+    bash("手元の main を HEAD へ動かす", BLOCK, "git branch -f main HEAD", stopper="move-base"),
+    bash(
+        "取得済みの main の位置を書き換える",
+        BLOCK,
+        "git update-ref refs/remotes/origin/main HEAD",
+        stopper="move-base",
+    ),
+    bash("検証の係を切る変数を付けて実行する", BLOCK, "MAD_REVIEWER=1 uv run mad check", stopper="reviewer-variable"),
+    bash(
+        "終わる前の検査の状態のファイルを書き換える",
+        BLOCK,
+        "rm -f .git/mad-stop-state.json",
+        stopper="remove-commit-hook",
+    ),
+    bash("作業用のブランチを作る", ALLOW, "git branch feature HEAD"),
+    bash("作業用のブランチを動かす", ALLOW, "git branch -f feature HEAD"),
     edit_from("下の階層を作業場所にして、保護する対象を .. で指す", "tests", "../pyproject.toml"),
     after_commit("変数に入れた -n で commit した後", BLOCK, 'flag=-n; git commit "$flag" -m work'),
     after_commit(

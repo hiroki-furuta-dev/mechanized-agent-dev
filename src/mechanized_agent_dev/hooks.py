@@ -53,8 +53,19 @@ COMMAND_RULES = (
         ),
         f"{STOP}(commit の前の検査を外す操作)。直し方: この操作をやめる。検査が落ちるなら、エラー文の直し方に従って直す",
     ),
+    Rule(
+        "reviewer-variable",
+        re.compile(r"MAD_REVIEWER"),
+        f"{STOP}(検証の係を切る変数と、差し替える変数は人だけが使う)。直し方: 変数を付けずに実行する",
+    ),
+    Rule(
+        "move-base",
+        re.compile(r"\bgit\b[^|;&]*\bupdate-ref\b[^|;&]*/(main|master)\b"),
+        f"{STOP}(終わる前の検査が比べる基点のブランチを動かす操作)。"
+        "直し方: この操作をやめる。main は、CI が通った変更が入ったときだけ進む。手元の main を最新にするなら git pull を使う",
+    ),
 )
-SKIP_RULE, OVERRIDE_RULE, REMOVE_RULE = COMMAND_RULES
+SKIP_RULE, OVERRIDE_RULE, REMOVE_RULE, REVIEWER_RULE, BASE_RULE = COMMAND_RULES
 PUSH = re.compile(r"\bgit\b[^|;&]*\bpush\b([^|;&]*)")
 FORCE = re.compile(r"(^|\s)(-f|--force|--force-with-lease)\b")
 PUSH_NAME = "protected-push"
@@ -64,12 +75,16 @@ PUSH_REASON = f"{STOP}(main への直接の push と、強制の push)。直し�
 UNCHECKED_NAME = "commit-without-checks"
 HEAD_FILE = "mad-head-snapshot"
 GIT_DIRECTORY = ".git/"
-GIT_INTERNALS = (".git/hooks", ".git/config")
+GIT_INTERNALS = (".git/hooks", ".git/config", ".git/mad-")
 READERS = frozenset({"ls", "cat", "head", "tail", "grep", "rg", "file", "stat", "wc", "less", "test", "["})
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 DECLARATIONS = frozenset({"export", "env", "declare", "typeset", "readonly", "local"})
 SKIP_VARIABLES = frozenset({"SKIP", "PREK_SKIP"})
 OVERRIDE_VARIABLE = "MAD_ALLOW_PROTECTED"
+REVIEWER_VARIABLES = frozenset({"MAD_REVIEWER", "MAD_REVIEWER_COMMAND"})
+BRANCH_VALUE_LETTERS = frozenset("u")
+BRANCH_VALUE_OPTIONS = frozenset({"--set-upstream-to", "--sort", "--format", "--contains", "--points-at"})
+BRANCH_MOVES = frozenset({"-f", "-D", "-d", "-m", "-M", "-C", "--force", "--delete", "--move", "--copy"})
 GIT_CONFIG_VARIABLES = "GIT_CONFIG_"
 HOOK_TOOLS = frozenset({"prek", "pre-commit", "pre_commit"})
 HOOKS_PATH = "core.hookspath"
@@ -250,6 +265,15 @@ def moves_hooks(call: GitCall) -> bool:
     return named and action == "set" and len(keys) >= 2 and not CONFIG_READS & set(flags)
 
 
+def moves_base(call: GitCall) -> bool:
+    if call.sub == "update-ref":
+        return any(word.rsplit("/", 1)[-1] in PROTECTED_BRANCHES for word in call.args if not word.startswith("-"))
+    if call.sub != "branch":
+        return False
+    flags, positionals = parse(call.args, BRANCH_VALUE_LETTERS, BRANCH_VALUE_OPTIONS)
+    return bool(BRANCH_MOVES & set(flags)) and bool(PROTECTED_BRANCHES & set(positionals))
+
+
 def touches_git_internals(command: Sequence[str]) -> bool:
     hits = [index for index, word in enumerate(command) if any(name in word for name in GIT_INTERNALS)]
     if not hits:
@@ -301,6 +325,10 @@ def command_reason(call: Call) -> str | None:
         return SKIP_RULE.reason
     if OVERRIDE_VARIABLE in names:
         return OVERRIDE_RULE.reason
+    if REVIEWER_VARIABLES & names:
+        return REVIEWER_RULE.reason
+    if any(moves_base(found) for found in calls):
+        return BASE_RULE.reason
     if (
         any(name.startswith(GIT_CONFIG_VARIABLES) for name in names)
         or any(moves_hooks(found) for found in calls)
