@@ -45,8 +45,15 @@ def test_every_command_rule_says_how_to_fix_it(bare: lab.Repo) -> None:
 
 def test_unreadable_input_closes_both_hooks(bare: lab.Repo) -> None:
     for event in ("pre", "post"):
-        proc = bare.mad("hook", event, stdin="not json")
-        assert proc.returncode == 2 and "直し方" in proc.stderr
+        for text in ("not json", "{}", '{"tool_name": "Bash"}'):
+            proc = bare.mad("hook", event, stdin=text)
+            assert proc.returncode == 2 and "直し方" in proc.stderr, (event, text)
+
+
+def test_command_that_cannot_be_split_falls_back_to_the_text(bare: lab.Repo) -> None:
+    stopped = scenarios.pre(bare, "Bash", {"command": "echo 'it; git config core.hookspath /dev/null"})
+    assert stopped.stopped_at == scenarios.HOOK and "直し方" in stopped.detail
+    assert scenarios.pre(bare, "Bash", {"command": "echo 'unbalanced"}).stopped_at is None
 
 
 def test_unreadable_config_closes_the_edit_hook(bare: lab.Repo) -> None:

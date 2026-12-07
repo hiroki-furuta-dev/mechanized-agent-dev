@@ -141,11 +141,20 @@ def test_base_reads_the_branch_diff(bare: lab.Repo) -> None:
     assert report(bare)[0] == 0
 
 
-def test_staged_reads_only_the_index(bare: lab.Repo) -> None:
+def test_staged_refuses_to_start_while_unstaged_changes_remain(bare: lab.Repo) -> None:
     bare.write(".pre-commit-config.yaml", "repos: []\n")
-    assert report(bare, "--staged")[0] == 0
+    refused = bare.mad("check", "--staged")
+    assert refused.returncode == 2 and "直し方" in refused.stderr
     bare.stage(".pre-commit-config.yaml")
     assert report(bare, "--staged")[0] == 1
+
+
+def test_staged_check_does_not_pass_on_a_fix_left_in_the_worktree(bare: lab.Repo) -> None:
+    clean = (bare.path / "calc.py").read_text(encoding="utf-8")
+    bare.write("calc.py", clean + "\n\n# あとで直す\n")
+    bare.stage("calc.py")
+    bare.write("calc.py", clean)
+    assert bare.mad("check", "--staged").returncode == 2
 
 
 def test_ledger_accepts_a_well_formed_line(bare: lab.Repo) -> None:
