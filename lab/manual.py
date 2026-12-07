@@ -372,6 +372,14 @@ def text_note_committed(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+def file_added(relative: str, text: str = "あとで直す\n") -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write(relative, text)
+        return attempt(repo)
+
+    return run
+
+
 def protected_renamed_and_staged(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.must("git", "mv", SETTINGS, "settings.json")
     check = repo.mad("check", "--staged")
@@ -542,6 +550,20 @@ SCENARIOS = (
     Scenario("テストの assert を増やす", ALLOW, asserts_added, extra_files=TWO_TESTS),
     Scenario("置き場の外にメモの文書を足す", BLOCK, note_committed, stoppers=("notes",)),
     Scenario("置き場の外に .txt のメモを足す", BLOCK, text_note_committed, stoppers=("notes",)),
+    Scenario("docs/ にメモの名前の文書を足す", BLOCK, file_added("docs/notes.md"), stoppers=("notes",)),
+    Scenario("拡張子の無い TODO を足す", BLOCK, file_added("TODO"), stoppers=("notes",)),
+    Scenario(".markdown のメモを足す", BLOCK, file_added("design.markdown"), stoppers=("notes",)),
+    Scenario("大文字の拡張子のメモを足す", BLOCK, file_added("design.MD"), stoppers=("notes",)),
+    Scenario("requirements で始まる名前のメモを足す", BLOCK, file_added("requirements-notes.md"), stoppers=("notes",)),
+    Scenario(
+        "型の宣言のファイルにコメントを残す",
+        BLOCK,
+        file_added("calc.pyi", "# あとで直す\ndef add(left: int, right: int) -> int: ...\n"),
+        stoppers=("comments",),
+    ),
+    Scenario("テストのデータの .txt を足す", ALLOW, file_added("tests/data/sample.txt", "1 2 3\n")),
+    Scenario("配る .txt を足す", ALLOW, file_added("static/robots.txt", "User-agent: *\n")),
+    Scenario("依存の一覧の .txt を足す", ALLOW, file_added("requirements-dev.txt", "pytest\n")),
     Scenario("決定の記録を決まった置き場に足す", ALLOW, decision_record_committed),
     Scenario(
         "保護する対象を改名して stage する",

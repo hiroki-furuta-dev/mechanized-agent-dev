@@ -8,3 +8,6 @@ ignore = ["E501", "RUF001", "RUF002", "RUF003"]
 [lint.flake8-tidy-imports.banned-api]
 "typing.cast".msg = "cast は型検査を黙らせる。直し方: isinstance で絞り込むか、境界で値を確かめて型のある値に組み立てる"
 "typing.Any".msg = "Any は型検査を止める。直し方: object で受けて isinstance で絞り込むか、具体の型を書く"
+"typing.no_type_check".msg = "no_type_check は型検査を止める。直し方: 型の注釈を書き、指摘を1件ずつ直す"
+"typing.no_type_check_decorator".msg = "no_type_check_decorator は型検査を止める。直し方: 型の注釈を書き、指摘を1件ずつ直す"
+"contextlib.suppress".msg = "suppress は失敗を黙って捨てる。直し方: try と、種類を書いた except で受け、受けた後に何をするかを書く"
