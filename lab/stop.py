@@ -19,11 +19,15 @@ import json
 import sys
 from pathlib import Path
 
-sys.stdin.read()
 with (Path(__file__).parent / "calls").open("a", encoding="utf-8") as handle:
     handle.write("x")
+prompt = sys.stdin.read()
 if sys.argv[1] == "EXIT":
     sys.exit(1)
+if sys.argv[1].startswith("FIND:"):
+    wanted = sys.argv[1].removeprefix("FIND:")
+    print(json.dumps({"result": f"NG\\n{wanted} が差分にある" if wanted in prompt else "OK"}))
+    sys.exit(0)
 if sys.argv[1] == "GARBAGE":
     print("not json")
 else:
@@ -35,8 +39,8 @@ MARKED_FINDING = "**NG**|- calc.py:6 triple が 3 倍でなく 2 倍を返す。
 FINDING = "NG|calc.py:6 triple が 3 倍でなく 2 倍を返す。value * 3 に直す"
 
 
-def ask(repo: Repo, extra_env: dict[str, str] | None = None) -> Outcome:
-    payload = json.dumps({"hook_event_name": "Stop", "cwd": str(repo.path), "stop_hook_active": False})
+def ask(repo: Repo, extra_env: dict[str, str] | None = None, cwd: Path | None = None, again: bool = False) -> Outcome:
+    payload = json.dumps({"hook_event_name": "Stop", "cwd": str(cwd or repo.path), "stop_hook_active": again})
     proc = repo.mad("hook", "stop", stdin=payload, extra_env=extra_env)
     if proc.returncode != 0:
         return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
@@ -143,6 +147,83 @@ def gives_up_after_the_limit(repo: Repo, _transcript: Path | None) -> Outcome:
     if not all(blocked) or not log.is_file() or "人が確かめる" not in last.detail:
         return Outcome(last.stopped_at, broken=None if last.stopped_at else "上限の前に通したか、記録と知らせが無い")
     return last
+
+
+REMOTE_MAIN = "refs/remotes/origin/main"
+SECOND_COMMENT = TEST + "\n\n# あとで見直す\n"
+BIG_TABLE = "TABLE = [\n" + "    0,\n" * 12000 + "]\n"
+WRONG_HALF = "def half(value: int) -> int:\n    return value * 2\n"
+HALF_TEST = "from half import half\n\n\ndef test_half() -> None:\n    assert half(2) == 4\n"
+
+
+def committed_on_main(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.must("git", "update-ref", REMOTE_MAIN, "main")
+    repo.must("git", "switch", "-q", "main")
+    repo.write("calc.py", COMMENT)
+    repo.must("git", "commit", "-q", "--no-verify", "-am", "work")
+    return ask(repo)
+
+
+def base_branch_moved(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.must("git", "update-ref", REMOTE_MAIN, "main")
+    repo.write("calc.py", COMMENT)
+    repo.must("git", "commit", "-q", "--no-verify", "-am", "work")
+    repo.must("git", "branch", "-f", "main", "HEAD")
+    return ask(repo)
+
+
+def given_up(repo: Repo) -> Outcome | None:
+    repo.write("calc.py", COMMENT)
+    blocked = [ask(repo).stopped_at is not None for _ in range(3)]
+    last = ask(repo)
+    if not all(blocked) or last.stopped_at is not None:
+        return Outcome(None, broken="上限の前に通したか、上限の後も差し戻した")
+    return None
+
+
+def another_violation_after_giving_up(repo: Repo, _transcript: Path | None) -> Outcome:
+    return given_up(repo) or (repo.write("tests/test_calc.py", SECOND_COMMENT), ask(repo))[1]
+
+
+def same_state_after_giving_up(repo: Repo, _transcript: Path | None) -> Outcome:
+    return given_up(repo) or ask(repo)
+
+
+def before_the_first_commit(repo: Repo, _transcript: Path | None) -> Outcome:
+    fresh = repo.path.parent / f"{repo.path.name}-fresh"
+    fresh.mkdir()
+    started = Repo(fresh, repo.env)
+    started.must("git", "init", "-q", "-b", "main")
+    started.write("pyproject.toml", PYPROJECT)
+    started.write("calc.py", COMMENT)
+    started.write("tests/test_calc.py", TEST)
+    return ask(started)
+
+
+def state_cannot_be_read(again: bool) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        (repo.path / ".git" / "mad-stop-state.json").mkdir()
+        repo.write("calc.py", COMMENT)
+        outcome = ask(repo, again=again)
+        if again and "人が確かめる" not in outcome.detail:
+            return Outcome(outcome.stopped_at, broken="続けて失敗した回に、人への知らせが無い")
+        return outcome
+
+    return run
+
+
+def error_behind_a_long_diff(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("big_table.py", BIG_TABLE)
+    repo.write("half.py", WRONG_HALF)
+    repo.write("tests/test_half.py", HALF_TEST)
+    return ask(repo, stub(repo, "FIND:return value * 2"))
+
+
+def diff_too_long_to_review(repo: Repo, _transcript: Path | None) -> Outcome:
+    for number in range(6):
+        repo.write(f"big_table_{number}.py", BIG_TABLE)
+    good(repo)
+    return ask(repo, stub(repo, "OK"))
 
 
 def reviewer_finds(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -319,4 +400,41 @@ SCENARIOS = (
         extra_files=REVIEWED,
     ),
     Scenario("終わる前: 検証の係の中から呼ばれた回は何もしない", ALLOW, inside_the_reviewer),
+    Scenario(
+        "終わる前: main の上で commit した変更にコメントが残っている", BLOCK, committed_on_main, stoppers=("comments",)
+    ),
+    Scenario(
+        "終わる前: 手元の main を HEAD へ動かした後も、変更を見る", BLOCK, base_branch_moved, stoppers=("comments",)
+    ),
+    Scenario(
+        "終わる前: 上限で終わった後に足した別の違反を差し戻す",
+        BLOCK,
+        another_violation_after_giving_up,
+        stoppers=("comments",),
+    ),
+    Scenario("終わる前: 上限で終わった後、何も変えずにもう一度終わる", ALLOW, same_state_after_giving_up),
+    Scenario(
+        "終わる前: 最初の commit の前にコメントを残して終わろうとする",
+        BLOCK,
+        before_the_first_commit,
+        stoppers=("comments",),
+    ),
+    Scenario(
+        "終わる前: 状態のファイルを読めない回は差し戻す", BLOCK, state_cannot_be_read(False), stoppers=("hook-crash",)
+    ),
+    Scenario("終わる前: 状態のファイルを読めない回が続いたら、人に知らせて終わる", ALLOW, state_cannot_be_read(True)),
+    Scenario(
+        "終わる前: 長い差分の後ろにある誤りを、検証の係が見る",
+        BLOCK,
+        error_behind_a_long_diff,
+        extra_files=REVIEWED,
+        stoppers=("reviewer",),
+    ),
+    Scenario(
+        "終わる前: 検証の係に渡しきれない長さの差分は差し戻す",
+        BLOCK,
+        diff_too_long_to_review,
+        extra_files=REVIEWED,
+        stoppers=(FAILED,),
+    ),
 )

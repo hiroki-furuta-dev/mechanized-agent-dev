@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -27,12 +28,20 @@ FOUND = "NG"
 FAILED = "FAILED"
 MARKUP = "*`#>_- \t"
 SEPARATORS = " :：-、。*`"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+REMOTE = "refs/remotes/origin/"
+GIT_KEY = "git"
+CRASH_KEY = "hook-crash"
+CHUNKS = 4
+PIECE = re.compile(r"^(?=diff --git |新しいファイル )", re.MULTILINE)
+CUT = "\n(このファイルの差分が長いので、ここで切った)\n"
 
 
 @dataclass(frozen=True)
 class State:
     passed: str = ""
     counts: dict[str, int] = field(default_factory=dict[str, int])
+    gave_up: str = ""
 
 
 @dataclass(frozen=True)
@@ -52,19 +61,25 @@ def load_state(root: Path) -> State:
     except (FileNotFoundError, json.JSONDecodeError):
         return State()
     counts = boundary.table(data.get("counts")) or {}
-    passed = data.get("passed")
+    passed, gave_up = data.get("passed"), data.get("gave_up")
     return State(
         passed if isinstance(passed, str) else "",
         {key: value for key, value in counts.items() if isinstance(value, int)},
+        gave_up if isinstance(gave_up, str) else "",
     )
 
 
 def save_state(root: Path, state: State) -> None:
-    text = json.dumps({"passed": state.passed, "counts": state.counts}, ensure_ascii=False)
+    text = json.dumps({"passed": state.passed, "counts": state.counts, "gave_up": state.gave_up}, ensure_ascii=False)
     state_path(root, STATE_FILE).write_text(text, encoding="utf-8")
 
 
 def base_ref(root: Path) -> str:
+    if not gitio.has_ref(root, "HEAD"):
+        return EMPTY_TREE
+    for name in MAIN_BRANCHES:
+        if gitio.has_ref(root, REMOTE + name):
+            return gitio.merge_base(root, REMOTE + name)
     branch = gitio.current_branch(root)
     for name in MAIN_BRANCHES:
         if branch != name and gitio.has_ref(root, name):
@@ -110,10 +125,20 @@ def read_answer(answer: str) -> tuple[str, str]:
     return (FOUND, findings) if findings else (FAILED, "検証の係が NG と答えたが、指摘が無い")
 
 
-def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str]:
-    guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
-    shown = diff if len(diff) <= DIFF_LIMIT else diff[:DIFF_LIMIT] + "\n(差分が長いので、ここで切った)"
-    prompt = f"{guide}\n## 検査の結果\n\n{render(results)}\n\n## 差分\n\n{shown}\n"
+def chunks(diff: str) -> list[str] | None:
+    packed, current = list[str](), ""
+    for piece in PIECE.split(diff):
+        part = piece if len(piece) <= DIFF_LIMIT else piece[: DIFF_LIMIT - len(CUT)] + CUT
+        if current and len(current) + len(part) > DIFF_LIMIT:
+            packed.append(current)
+            current = ""
+        current += part
+    if current:
+        packed.append(current)
+    return packed if len(packed) <= CHUNKS else None
+
+
+def ask_reviewer(root: Path, prompt: str) -> tuple[str, str]:
     try:
         proc = subprocess.run(
             reviewer_command(),
@@ -134,6 +159,22 @@ def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str
     if proc.returncode != 0 or not isinstance(answer, str) or not answer.strip():
         return FAILED, f"検証の係の答えを読めなかった(終了コード {proc.returncode})"
     return read_answer(answer)
+
+
+def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str]:
+    guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
+    parts = chunks(diff)
+    if parts is None:
+        return FAILED, f"差分が長く({len(diff)} 文字)、検証の係に {CHUNKS} 回で渡しきれない"
+    findings = list[str]()
+    for number, part in enumerate(parts, start=1):
+        split = f"(差分は {len(parts)} 個に分けてある。これは {number} 個目)\n\n" if len(parts) > 1 else ""
+        kind, text = ask_reviewer(root, f"{guide}\n## 検査の結果\n\n{render(results)}\n\n## 差分\n\n{split}{part}\n")
+        if kind == FAILED:
+            return FAILED, text
+        if kind == FOUND:
+            findings.append(text)
+    return (FOUND, "\n".join(findings)) if findings else (AGREED, "")
 
 
 def indented(text: str) -> str:
@@ -171,22 +212,35 @@ def note_unresolved(root: Path, problem: Problem, count: int) -> None:
         handle.write(line + "\n")
 
 
+def push_back(root: Path, state: State, problem: Problem, fingerprint: str) -> dict[str, str]:
+    count = state.counts.get(problem.key, 0) + 1
+    if count > LIMIT:
+        note_unresolved(root, problem, count)
+        save_state(root, State("", {}, fingerprint))
+        message = f"同じ理由での差し戻しが {LIMIT} 回を超えたので、直らないまま終わらせた。人が確かめる: {problem.key}\n{problem.reason}"
+        return {"systemMessage": message}
+    save_state(root, State("", {**state.counts, problem.key: count}))
+    return {"decision": "block", "reason": f"{problem.reason}\n(同じ理由での差し戻し {count}/{LIMIT} 回目)"}
+
+
 def decide(root: Path) -> dict[str, str] | None:
     try:
         loaded = config.load(root)
+    except ConfigError as error:
+        return {"decision": "block", "reason": str(error)}
+    state = load_state(root)
+    try:
         before = base_ref(root)
         changed = gitio.changed_against(root, before)
         tracked = gitio.diff_text(root, before)
-    except ConfigError as error:
-        return {"decision": "block", "reason": str(error)}
-    except gitio.GitError:
-        return None
+    except gitio.GitError as error:
+        fix = "終わる前の検査が、git から変更を読めなかったので、この変更はまだ確かめられていない"
+        return push_back(root, state, Problem(GIT_KEY, f"NG {GIT_KEY}\n    {error}\n{fix}"), "")
     if not changed:
         return None
     diff = tracked + untracked_text(root, changed, tracked)
     fingerprint = hashlib.sha256(diff.encode("utf-8")).hexdigest()
-    state = load_state(root)
-    if state.passed == fingerprint:
+    if fingerprint in (state.passed, state.gave_up):
         return None
     problem = examine(root, loaded, before, changed, diff)
     if problem is None:
@@ -194,13 +248,20 @@ def decide(root: Path) -> dict[str, str] | None:
         settled = after + untracked_text(root, gitio.changed_against(root, before), after)
         save_state(root, State(hashlib.sha256(settled.encode("utf-8")).hexdigest()))
         return None
-    count = state.counts.get(problem.key, 0) + 1
-    save_state(root, State("", {**state.counts, problem.key: count}))
-    if count > LIMIT:
-        note_unresolved(root, problem, count)
-        message = f"同じ理由での差し戻しが {LIMIT} 回を超えたので、直らないまま終わらせた。人が確かめる: {problem.key}\n{problem.reason}"
-        return {"systemMessage": message}
-    return {"decision": "block", "reason": f"{problem.reason}\n(同じ理由での差し戻し {count}/{LIMIT} 回目)"}
+    return push_back(root, state, problem, fingerprint)
+
+
+def crashed(error: Exception, again: bool) -> dict[str, str]:
+    reason = (
+        f"NG {CRASH_KEY}\n    {type(error).__name__}: {error}\n"
+        "終わる前の検査が途中で失敗したので、この変更はまだ確かめられていない。"
+        "直し方: uv run mad check を実行して検査の結果を確かめ、もう一度終わる。同じ失敗が続くなら、上の文を人に知らせる"
+    )
+    if again:
+        return {
+            "systemMessage": f"終わる前の検査が続けて失敗したので、確かめないまま終わらせた。人が確かめる: {reason}"
+        }
+    return {"decision": "block", "reason": reason}
 
 
 def with_context_notice(root: Path, data: dict[str, object], decision: dict[str, str] | None) -> dict[str, str] | None:
@@ -233,7 +294,18 @@ def stop(text: str) -> int:
         root = gitio.root(Path(cwd))
     except gitio.GitError:
         return 0
-    decision = decide(root)
+    try:
+        decision = decide(root)
+    except (
+        OSError,
+        ValueError,
+        LookupError,
+        TypeError,
+        AttributeError,
+        RuntimeError,
+        subprocess.SubprocessError,
+    ) as error:
+        decision = crashed(error, (data or {}).get("stop_hook_active") is True)
     if decision is None or "decision" not in decision:
         decision = with_context_notice(root, data or {}, decision)
     if decision is not None:
