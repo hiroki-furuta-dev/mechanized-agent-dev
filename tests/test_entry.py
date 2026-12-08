@@ -213,6 +213,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "test-settings",
         "pytest",
         "test-first",
+        "mutation",
     ]
 
 

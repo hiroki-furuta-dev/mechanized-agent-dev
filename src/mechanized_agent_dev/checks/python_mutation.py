@@ -1,0 +1,323 @@
+import ast
+import copy
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+
+from mechanized_agent_dev import gitio, project, tools
+from mechanized_agent_dev.checks.python_test_strength import is_test_file
+from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
+from mechanized_agent_dev.checks.python_tests import spent as test_spent
+from mechanized_agent_dev.model import Context, Result
+
+NAME = "mutation"
+LIMIT = 10
+SHORTEST = 60.0
+SLOWEST = 900.0
+NO_TESTS = 5
+KILLED = "killed"
+ALIVE = "alive"
+UNKNOWN = "unknown"
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+SKIPPED_NAMES = frozenset({"conftest.py"})
+COMPARISONS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str]] = {
+    ast.Eq: (ast.NotEq, "== を != に変えた"),
+    ast.NotEq: (ast.Eq, "!= を == に変えた"),
+    ast.Lt: (ast.GtE, "< を >= に変えた"),
+    ast.GtE: (ast.Lt, ">= を < に変えた"),
+    ast.Gt: (ast.LtE, "> を <= に変えた"),
+    ast.LtE: (ast.Gt, "<= を > に変えた"),
+    ast.Is: (ast.IsNot, "is を is not に変えた"),
+    ast.IsNot: (ast.Is, "is not を is に変えた"),
+    ast.In: (ast.NotIn, "in を not in に変えた"),
+    ast.NotIn: (ast.In, "not in を in に変えた"),
+}
+ARITHMETIC: dict[type[ast.operator], tuple[type[ast.operator], str]] = {
+    ast.Add: (ast.Sub, "+ を - に変えた"),
+    ast.Sub: (ast.Add, "- を + に変えた"),
+    ast.Mult: (ast.Add, "* を + に変えた"),
+}
+FIX = (
+    "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
+    "振る舞いを持たない行なら、その行を消す。"
+    f"この検査は、変更した関数の中の行を、多くて {LIMIT} か所、1か所ずつ変えてテストを実行する"
+    "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない)"
+)
+UNSOUND = (
+    "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない。"
+    "直し方: pytest の検査が落ちているなら、先にそれを直す。"
+    "pytest の検査が通っているなら、テストが git の管理の外のファイル(.gitignore で外したファイル、.git)に頼らないようにする"
+)
+
+
+@dataclass(frozen=True)
+class Mutant:
+    path: str
+    line: int
+    what: str
+    source: str
+
+
+def constant(node: ast.Constant) -> str | None:
+    value = node.value
+    if isinstance(value, bool):
+        node.value = not value
+        return f"{value} を {not value} に変えた"
+    if isinstance(value, int):
+        node.value = value + 1
+        return f"{value} を {value + 1} に変えた"
+    return None
+
+
+def mutate(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Return):
+        if node.value is None:
+            return None
+        node.value = ast.Constant(None)
+        return "戻り値を None に変えた"
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        node.value = ast.Constant(None)
+        return "呼び出しの文を消した"
+    if isinstance(node, ast.Compare) and len(node.ops) == 1 and type(node.ops[0]) in COMPARISONS:
+        swapped, what = COMPARISONS[type(node.ops[0])]
+        node.ops = [swapped()]
+        return what
+    if isinstance(node, ast.BoolOp):
+        both = isinstance(node.op, ast.And)
+        node.op = ast.Or() if both else ast.And()
+        return "and を or に変えた" if both else "or を and に変えた"
+    if isinstance(node, ast.If | ast.While | ast.IfExp) and not isinstance(node.test, ast.Compare | ast.BoolOp):
+        node.test = ast.UnaryOp(ast.Not(), node.test)
+        return "条件を逆にした"
+    if isinstance(node, ast.BinOp | ast.AugAssign) and type(node.op) in ARITHMETIC:
+        replaced, what = ARITHMETIC[type(node.op)]
+        node.op = replaced()
+        return what
+    if isinstance(node, ast.Constant):
+        return constant(node)
+    return None
+
+
+def targets(tree: ast.Module, lines: frozenset[int] | None) -> list[tuple[int, int]]:
+    order = list(ast.walk(tree))
+    inside = {
+        id(node)
+        for function in order
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for statement in function.body
+        for node in ast.walk(statement)
+    }
+    return [
+        (index, node.lineno)
+        for index, node in enumerate(order)
+        if id(node) in inside and isinstance(node, ast.stmt | ast.expr) and (lines is None or node.lineno in lines)
+    ]
+
+
+def mutants(path: str, source: str, lines: frozenset[int] | None) -> list[Mutant]:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    plain = ast.unparse(tree)
+    found = list[Mutant]()
+    for index, line in targets(tree, lines):
+        clone = copy.deepcopy(tree)
+        what = mutate(list(ast.walk(clone))[index])
+        if what is None:
+            continue
+        text = ast.unparse(ast.fix_missing_locations(clone))
+        if text != plain:
+            found.append(Mutant(path, line, what, text + "\n"))
+    return sorted(found, key=lambda mutant: mutant.line)
+
+
+def chosen(found: list[Mutant], limit: int) -> list[Mutant]:
+    places: dict[tuple[str, int], list[Mutant]] = {}
+    for mutant in found:
+        places.setdefault((mutant.path, mutant.line), []).append(mutant)
+    groups = list(places.values())
+    if len(groups) > limit:
+        step = (len(groups) - 1) / (limit - 1)
+        return [groups[index][0] for index in dict.fromkeys(round(number * step) for number in range(limit))]
+    picked = list[Mutant]()
+    depth = 0
+    while len(picked) < limit and any(len(group) > depth for group in groups):
+        picked.extend(group[depth] for group in groups if len(group) > depth)
+        depth += 1
+    return picked[:limit]
+
+
+def changed_lines(root: Path, before: str, after: str | None, path: str) -> frozenset[int] | None:
+    if gitio.show(root, f"{before}:{path}") is None:
+        return None
+    text = gitio.line_diff(root, before, after, path)
+    return frozenset(
+        line
+        for start, count in HUNK.findall(text)
+        for line in range(int(start), int(start) + (int(count) if count else 1))
+    )
+
+
+@contextmanager
+def scratch(root: Path, after: str | None) -> Generator[Path | None]:
+    if after is not None:
+        with tools.extracted(root, after) as directory:
+            yield directory
+        return
+    with tempfile.TemporaryDirectory() as name:
+        for relative in tools.files(root):
+            target = Path(name) / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(root / relative, target)
+        yield Path(name)
+
+
+def test_files(directory: Path) -> list[str]:
+    names = sorted(str(path.relative_to(directory)) for path in directory.rglob("*.py"))
+    return [
+        name
+        for name in names
+        if is_test_file(name)
+        and PurePosixPath(name).name.startswith("test_")
+        and not name.startswith((".", tools.EXAMPLES))
+    ]
+
+
+def related(directory: Path, tests: list[str], path: str) -> list[str]:
+    parts = PurePosixPath(path)
+    stem = parts.parent.name if parts.stem == "__init__" else parts.stem
+    word = re.compile(rf"\b{re.escape(stem)}\b")
+    return [name for name in tests if word.search((directory / name).read_text(encoding="utf-8"))] if stem else []
+
+
+def fails(directory: Path, timeout: float, *selected: str) -> bool:
+    try:
+        proc = tools.pytest(directory, "-x", *selected, source=directory / tools.SOURCE_DIRECTORY, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return True
+    return proc.returncode not in (0, NO_TESTS)
+
+
+@dataclass
+class Trial:
+    directory: Path
+    timeout: float
+    unchanged: dict[tuple[str, ...], bool] = field(default_factory=dict[tuple[str, ...], bool])
+
+    def passes_unchanged(self, selected: tuple[str, ...]) -> bool:
+        if selected not in self.unchanged:
+            self.unchanged[selected] = not fails(self.directory, self.timeout, *selected)
+        return self.unchanged[selected]
+
+    def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> bool:
+        target = self.directory / mutant.path
+        original = target.read_text(encoding="utf-8")
+        target.write_text(mutant.source, encoding="utf-8")
+        try:
+            return fails(self.directory, self.timeout, *selected)
+        finally:
+            target.write_text(original, encoding="utf-8")
+
+    def verdict(self, mutant: Mutant, near: tuple[str, ...]) -> str:
+        if near and self.fails_with(mutant, near) and self.passes_unchanged(near):
+            return KILLED
+        if not self.fails_with(mutant, ()):
+            return ALIVE
+        return KILLED if self.passes_unchanged(()) else UNKNOWN
+
+
+def survivors(
+    picked: list[Mutant], limit: float, verdict: Callable[[Mutant], str], clock: Callable[[], float]
+) -> tuple[int, list[Mutant] | None]:
+    started = clock()
+    alive = list[Mutant]()
+    tried = 0
+    for mutant in picked:
+        if tried and clock() - started > limit:
+            break
+        tried += 1
+        found = verdict(mutant)
+        if found == UNKNOWN:
+            return tried, None
+        if found == ALIVE:
+            alive.append(mutant)
+    return tried, alive
+
+
+def near(directory: Path, tests: list[str], path: str) -> tuple[str, ...]:
+    found = related(directory, tests, path)
+    return () if len(found) == len(tests) else tuple(found)
+
+
+def cost(selected: tuple[str, ...], spent: dict[str, float]) -> float:
+    if not selected:
+        return sum(spent.values())
+    modules = tuple(name.removesuffix(".py").replace("/", ".") for name in selected)
+    return sum(
+        taken
+        for name, taken in spent.items()
+        if any(name == module or name.startswith(f"{module}.") for module in modules)
+    )
+
+
+def cheapest_first(picked: list[Mutant], nearby: dict[str, tuple[str, ...]], spent: dict[str, float]) -> list[Mutant]:
+    return sorted(picked, key=lambda mutant: cost(nearby[mutant.path], spent))
+
+
+def patience(test_runs: list[float]) -> float:
+    return max(SHORTEST, test_runs[-1] * 3 + 30) if test_runs else SLOWEST
+
+
+def budget(test_runs: list[float]) -> float:
+    return max(SHORTEST, test_runs[-1]) if test_runs else SLOWEST
+
+
+def is_source(path: str) -> bool:
+    return (
+        path.endswith(".py")
+        and not is_test_file(path)
+        and not path.startswith((tools.EXAMPLES, project.DIRECTORY))
+        and PurePosixPath(path).name not in SKIPPED_NAMES
+    )
+
+
+def run(context: Context) -> Result:
+    root = context.root
+    sources = [path for path in context.changed if is_source(path)]
+    if not sources:
+        return Result(NAME, True, 0)
+    before = context.before_ref if gitio.has_ref(root, context.before_ref) else tools.EMPTY_TREE
+    after = "HEAD" if context.after == "head" else None
+    with scratch(root, after) as directory:
+        if directory is None:
+            return Result(NAME, True, 0)
+        found = list[Mutant]()
+        for path in sources:
+            target = directory / path
+            if target.is_file():
+                lines = changed_lines(root, before, after, path)
+                found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
+        picked = chosen(found, LIMIT)
+        tests = test_files(directory)
+        trial = Trial(directory, patience(test_seconds))
+        nearby = {path: near(directory, tests, path) for path in {mutant.path for mutant in picked}}
+
+        def verdict(mutant: Mutant) -> str:
+            return trial.verdict(mutant, nearby[mutant.path])
+
+        tried, alive = survivors(
+            cheapest_first(picked, nearby, test_spent), budget(test_seconds), verdict, time.monotonic
+        )
+    if alive is None:
+        return Result(NAME, False, tried, (UNSOUND,))
+    if not alive:
+        return Result(NAME, True, tried)
+    messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)
+    return Result(NAME, False, tried, (*messages, FIX))

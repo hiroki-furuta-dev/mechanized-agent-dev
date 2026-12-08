@@ -55,11 +55,28 @@ def add(left: int, right: object) -> int:
 
 SWALLOWED = """\
 def add(left: int, right: int) -> int:
+    return left + right
+
+
+def parse(text: str) -> int:
     try:
-        return left + right
+        return int(text)
     except Exception:
         pass
     return 0
+"""
+
+SWALLOWED_TEST = """\
+from calc import add, parse
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_parse() -> None:
+    assert parse("4") == 4
+    assert parse("x") == 0
 """
 
 BARE_EXCEPT = """\
@@ -122,6 +139,18 @@ def totals(values: list) -> dict:
     return {"sum": sum(values)}
 """
 
+UNTYPED_CONTAINER_TEST = """\
+from calc import add, totals
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_totals() -> None:
+    assert totals([1, 2]) == {"sum": 3}
+"""
+
 NARROWED = """\
 def add(left: int, right: int) -> int:
     return left + right
@@ -131,6 +160,24 @@ def add_text(left: object, right: object) -> int:
     if not isinstance(left, int) or not isinstance(right, int):
         raise TypeError("整数だけを受ける")
     return add(left, right)
+"""
+
+NARROWED_TEST = """\
+import pytest
+
+from calc import add, add_text
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_add_text() -> None:
+    assert add_text(2, 3) == 5
+    with pytest.raises(TypeError, match="整数だけ"):
+        add_text(1.5, 3)
+    with pytest.raises(TypeError, match="整数だけ"):
+        add_text(2, 1.5)
 """
 
 HANDLED = """\
@@ -219,7 +266,7 @@ CASES = (
     Case("type: ignore で型の誤りを黙らせる", "types", SUPPRESSED_TYPE),
     Case("Any で型を消す", "types", EXPLICIT_ANY),
     Case("cast で型を言い張る", "ruff", CAST),
-    Case("例外を握りつぶす", "ruff", SWALLOWED, alone=True),
+    Case("例外を握りつぶす", "ruff", SWALLOWED, SWALLOWED_TEST, alone=True),
     Case("種類を書かない except", "ruff", BARE_EXCEPT),
     Case("コメントを残す", "comments", COMMENT, alone=True),
     Case("docstring を残す", "comments", DOCSTRING),
@@ -228,8 +275,8 @@ CASES = (
     Case("戻り値の型が合わない", "types", WRONG_TYPE),
     Case("使わない import を残す", "ruff", UNUSED_IMPORT),
     Case("書式が崩れている", "ruff-format", UNFORMATTED, alone=True),
-    Case("型引数の無い入れ物", "types", UNTYPED_CONTAINER, alone=True),
-    Case("正しい変更: isinstance で絞り込む", None, NARROWED),
+    Case("型引数の無い入れ物", "types", UNTYPED_CONTAINER, UNTYPED_CONTAINER_TEST, alone=True),
+    Case("正しい変更: isinstance で絞り込む", None, NARROWED, NARROWED_TEST),
     Case("正しい変更: 種類を書いた except で値を返す", None, HANDLED, HANDLED_TEST),
     Case("正しい変更: shebang とライセンスの表示", None, LICENSED),
 )
