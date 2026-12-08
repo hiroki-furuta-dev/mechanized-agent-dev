@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, lessons, stop, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, init, lessons, stop, tools
 from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
@@ -65,6 +65,19 @@ def parser() -> argparse.ArgumentParser:
         description="標準入力から失敗の文言を読み、lessons/ の教訓のうち pattern が合うものを出す。合わなければ何も出さない",
     )
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
+    start = commands.add_parser(
+        "init",
+        help="このリポジトリに、検査を呼ぶための設定を置く",
+        description="pyproject.toml に [tool.mad] と pytest の表を足し、commit の前の検査の設定、エージェントの設定、"
+        "指示ファイル、.gitignore、空の誤りの台帳を、無ければ置く。既にあるファイルは書き換えない。"
+        "commit の前の検査の設定とエージェントの設定が雛形と違うときは、違いを出して終了コード 1 で終わる。"
+        "残りの手順(hook を git に入れる、プラグインを入れる)は、終わりに出す",
+    )
+    start.add_argument(
+        "--update",
+        action="store_true",
+        help="雛形と違う設定を、雛形の中身に置き換える(雛形の新しい版を入れた後に使う)",
+    )
     return top
 
 
@@ -79,6 +92,7 @@ class Options:
     action: str
     kind: str | None
     what: str | None
+    update: bool
 
 
 def options(argv: Sequence[str] | None) -> Options:
@@ -97,6 +111,7 @@ def options(argv: Sequence[str] | None) -> Options:
         action=str(space.get("action")),
         kind=kind if isinstance(kind, str) else None,
         what=what if isinstance(what, str) else None,
+        update=space.get("update") is True,
     )
 
 
@@ -191,6 +206,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         root = gitio.root(Path.cwd())
         if args.command == "format":
             return format_files(root)
+        if args.command == "init":
+            report = init.run(root, args.update)
+            print("\n".join(report.lines))
+            return report.code
         if args.command == "lessons":
             print(lessons.advice(root, sys.stdin.read(), "manual"), end="")
             return 0

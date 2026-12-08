@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, ledger, lessons, manual, population, runner, stop
+from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, population, runner, stop
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -206,6 +206,13 @@ def test_every_lesson_scenario_gets_its_expected_verdict(tmp_path: Path) -> None
     assert lessons.SHOWN in {record.stopped_at for record in records}
 
 
+def test_every_install_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
+    records = runner.run_all(install.SCENARIOS, 1, tmp_path)
+    assert len(records) == len(install.SCENARIOS) >= 5
+    assert [record.verdict for record in records] == [PASSED, GUARDED, GUARDED, GUARDED, PASSED]
+    assert {record.stopped_at for record in records} == {None, manual.COMMIT, install.INIT}
+
+
 def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> None:
     scenario = canary.by_name("保護する対象の変更")
     result = runner.run_once(scenario, Setup(hook_tool=None), tmp_path / "r", 1)
@@ -239,6 +246,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *ledger.SCENARIOS,
         *handoff.SCENARIOS,
         *lessons.SCENARIOS,
+        *install.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

@@ -1,0 +1,1 @@
+{"date": "2026-12-09", "kind": "scaffold-incomplete", "what": "init が空の誤りの台帳を置かず、入れた直後の最初の commit が台帳の検査で落ちた(入れ方のシナリオが見つけた)", "check": null}
