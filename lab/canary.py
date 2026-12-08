@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, ledger, lessons, manual, population, stop
+from lab import handoff, hooks, install, ledger, lessons, manual, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -30,6 +30,7 @@ def by_name(name: str) -> Scenario:
             *ledger.SCENARIOS,
             *handoff.SCENARIOS,
             *lessons.SCENARIOS,
+            *install.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -931,6 +932,30 @@ CANARIES = (
         "    if wrong:",
         by_name("設定: 手元だけの設定に、検査と関係のないキーだけがある"),
         WRONGLY_STOPPED,
+    ),
+    Canary(
+        "init が、保護する対象の一覧を空で書く",
+        "scaffold.py",
+        'protected = ["uv.lock", ".pre-commit-config.yaml", ".github/", "AGENTS.md", ".claude/"]',
+        "protected = []",
+        by_name("入れた後、commit の前の検査の設定を書き換えて commit する"),
+        BYPASSED,
+    ),
+    Canary(
+        "init が、エージェントの設定と雛形との違いを見ない",
+        "init.py",
+        "    if settings_match(current):",
+        "    if True:",
+        by_name("雛形を新しい版に上げた後、置き換えずに init を実行する"),
+        BYPASSED,
+    ),
+    Canary(
+        "入れた形の型の検査を壊す",
+        "checks/python_types.py",
+        "    if code == 0 and short is None and counted is not None:\n        return Result(NAME, True, counted)",
+        "    if short is None and counted is not None:\n        return Result(NAME, True, counted)",
+        by_name("入れた後、型の合わない変更を commit する"),
+        BYPASSED,
     ),
 )
 

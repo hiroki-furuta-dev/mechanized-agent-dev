@@ -4,7 +4,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, ledger, lessons, manual, population, runner, stop
+from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, population, runner, stop
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
@@ -37,6 +37,7 @@ def main() -> int:
         *ledger.SCENARIOS,
         *handoff.SCENARIOS,
         *lessons.SCENARIOS,
+        *install.SCENARIOS,
         *agent.scenarios(),
     )
     chosen = [
