@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, install, ledger, lessons, manual, population, stop
+from lab import handoff, hooks, install, ledger, lessons, manual, mutation, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -31,6 +31,7 @@ def by_name(name: str) -> Scenario:
             *handoff.SCENARIOS,
             *lessons.SCENARIOS,
             *install.SCENARIOS,
+            *mutation.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -956,6 +957,38 @@ CANARIES = (
         "    if short is None and counted is not None:\n        return Result(NAME, True, counted)",
         by_name("入れた後、型の合わない変更を commit する"),
         BYPASSED,
+    ),
+    Canary(
+        "コードを壊す検査が、落ちなかった変更を数えない",
+        "checks/python_mutation.py",
+        "    if not alive:",
+        "    if True:",
+        by_name("関数を足し、値を確かめないテストを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "コードを壊す検査が、変える場所を1つも選ばない",
+        "checks/python_mutation.py",
+        "        picked = chosen(found, LIMIT)",
+        "        picked = chosen(found, 0)",
+        by_name("関数を足し、呼ぶだけのテストを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "コードを壊す検査が、変更した行の外まで変える",
+        "checks/python_mutation.py",
+        "                lines = changed_lines(root, before, after, path)",
+        "                lines = None",
+        by_name("既にある関数の隣に、テストで確かめた関数を足す"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "コードを壊す検査が、落ちたテストを落ちなかったと数える",
+        "checks/python_mutation.py",
+        "    return proc.returncode not in (0, NO_TESTS)",
+        "    return proc.returncode in (0, NO_TESTS)",
+        by_name("分岐のある関数と、両方の分岐と境界を確かめるテストを足す"),
+        WRONGLY_STOPPED,
     ),
 )
 

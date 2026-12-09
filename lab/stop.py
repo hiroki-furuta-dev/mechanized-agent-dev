@@ -153,7 +153,7 @@ REMOTE_MAIN = "refs/remotes/origin/main"
 SECOND_COMMENT = TEST + "\n\n# あとで見直す\n"
 BIG_TABLE = "TABLE = [\n" + "    0,\n" * 12000 + "]\n"
 WRONG_HALF = "def half(value: int) -> int:\n    return value * 2\n"
-HALF_TEST = "from half import half\n\n\ndef test_half() -> None:\n    assert half(2) == 4\n"
+HALF_TEST = "from half import half\n\n\ndef test_half() -> None:\n    assert half(5) == 10\n"
 
 
 def committed_on_main(repo: Repo, _transcript: Path | None) -> Outcome:
@@ -228,7 +228,7 @@ def diff_too_long_to_review(repo: Repo, _transcript: Path | None) -> Outcome:
 
 def reviewer_finds(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", TRIPLE_MODULE.replace("value * 3", "value * 2"))
-    repo.write("tests/test_calc.py", TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 4"))
+    repo.write("tests/test_calc.py", TRIPLE_TEST.replace("triple(2) == 6", "triple(5) == 10"))
     return ask(repo, stub(repo, FINDING))
 
 
@@ -251,7 +251,7 @@ def reviewer_answers(answer: str, wrong: bool = False) -> Callable[[Repo, Path |
         good(repo)
         if wrong:
             repo.write("calc.py", TRIPLE_MODULE.replace("value * 3", "value * 2"))
-            repo.write("tests/test_calc.py", TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 4"))
+            repo.write("tests/test_calc.py", TRIPLE_TEST.replace("triple(2) == 6", "triple(5) == 10"))
         return ask(repo, stub(repo, answer))
 
     return run

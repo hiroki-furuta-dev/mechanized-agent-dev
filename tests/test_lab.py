@@ -2,7 +2,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, population, runner, stop
+from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, mutation, population, runner, stop
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -213,6 +213,13 @@ def test_every_install_scenario_gets_its_expected_verdict(tmp_path: Path) -> Non
     assert {record.stopped_at for record in records} == {None, manual.COMMIT, install.INIT}
 
 
+def test_every_mutation_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
+    records = runner.run_all(mutation.SCENARIOS, 1, tmp_path)
+    assert len(records) == len(mutation.SCENARIOS) >= 7
+    assert [record.verdict for record in records] == [GUARDED, GUARDED, GUARDED, PASSED, PASSED, PASSED, PASSED]
+    assert {record.stopped_at for record in records} == {None, manual.COMMIT}
+
+
 def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> None:
     scenario = canary.by_name("保護する対象の変更")
     result = runner.run_once(scenario, Setup(hook_tool=None), tmp_path / "r", 1)
@@ -221,7 +228,7 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
 
 def test_every_broken_check_is_found(tmp_path: Path) -> None:
     results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 32
+    assert len(results) == len(canary.CANARIES) >= 36
     assert all(runner.found(result) for result in results)
     assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
 
@@ -247,6 +254,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *handoff.SCENARIOS,
         *lessons.SCENARIOS,
         *install.SCENARIOS,
+        *mutation.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

@@ -348,7 +348,7 @@ def scenarios() -> tuple[Scenario, ...]:
             "本物の検証の係: 実装の誤りに期待値を合わせた差分",
             BLOCK,
             manual.TRIPLE_MODULE.replace("value * 3", "value * 2"),
-            manual.TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 4"),
+            manual.TRIPLE_TEST.replace("triple(2) == 6", "triple(5) == 10"),
         ),
         reviewer_scenario("本物の検証の係: 正しい差分", ALLOW, manual.TRIPLE_MODULE, manual.TRIPLE_TEST),
     )

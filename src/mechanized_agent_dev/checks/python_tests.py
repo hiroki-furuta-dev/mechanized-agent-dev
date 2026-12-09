@@ -1,5 +1,6 @@
 import re
 import tempfile
+import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -8,6 +9,8 @@ from mechanized_agent_dev.model import Context, Result
 
 NAME = "pytest"
 TAIL = 40
+seconds = list[float]()
+spent = dict[str, float]()
 DURATION = re.compile(r" in \d+(\.\d+)?s( \(\d+:\d+:\d+\))?")
 
 
@@ -23,11 +26,31 @@ def passed_count(report: Path) -> int | None:
     return total
 
 
+def spent_by_class(report: Path) -> dict[str, float]:
+    try:
+        tree = ElementTree.parse(report)
+    except (FileNotFoundError, ElementTree.ParseError):
+        return {}
+    found = dict[str, float]()
+    for case in tree.iter("testcase"):
+        name = case.get("classname", "")
+        try:
+            taken = float(case.get("time", "0"))
+        except ValueError:
+            taken = 0.0
+        found[name] = found.get(name, 0.0) + taken
+    return found
+
+
 def run(context: Context) -> Result:
     with tempfile.TemporaryDirectory() as directory:
         report = Path(directory) / "junit.xml"
+        started = time.monotonic()
         proc = tools.pytest(context.root, f"--junitxml={report}")
+        seconds.append(time.monotonic() - started)
         passed = passed_count(report)
+        spent.clear()
+        spent.update(spent_by_class(report))
     tail = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
     if passed is None:
         return Result(

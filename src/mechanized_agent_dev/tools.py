@@ -1,11 +1,13 @@
 import io
+import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -19,6 +21,7 @@ SOURCE_DIRECTORY = "src"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NODE = re.compile(r"^(\S+?::\S.*)$", re.MULTILINE)
 COLLECTED_CODES = (0, 5)
+GRACE = 30
 
 
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
@@ -56,8 +59,21 @@ def module(root: Path, name: str, *args: str) -> tuple[int, tuple[str, ...]]:
     return code, head(text.strip().splitlines())
 
 
-def pytest(root: Path, *args: str, source: Path | None = None) -> subprocess.CompletedProcess[str]:
+def deadline(timeout: float | None) -> Callable[[], None] | None:
+    if timeout is None:
+        return None
+
+    def arm() -> None:
+        signal.alarm(math.ceil(timeout) + GRACE)
+
+    return arm
+
+
+def pytest(
+    root: Path, *args: str, source: Path | None = None, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith(PYTEST_VARIABLES)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     if source is not None and source.is_dir():
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(source), env.get("PYTHONPATH"))))
     return subprocess.run(
@@ -67,6 +83,8 @@ def pytest(root: Path, *args: str, source: Path | None = None) -> subprocess.Com
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
+        preexec_fn=deadline(timeout),
     )
 
 

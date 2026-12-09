@@ -1,1 +1,2 @@
 {"date": "2026-12-09", "kind": "scaffold-incomplete", "what": "init が空の誤りの台帳を置かず、入れた直後の最初の commit が台帳の検査で落ちた(入れ方のシナリオが見つけた)", "check": null}
+{"date": "2026-12-09", "kind": "suppression-written", "what": "シナリオとテストの下書きに抑止の記法(noqa、fmt: skip)と使わない関数を書いた。検査の前に読み返して消した(comments と ruff の検査が止める類型)", "check": null}

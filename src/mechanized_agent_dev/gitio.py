@@ -40,6 +40,11 @@ def diff_text(repo: Path, ref: str) -> str:
     return _git(repo, "diff", "--no-renames", ref)
 
 
+def line_diff(repo: Path, before: str, after: str | None, path: str) -> str:
+    ends = (before,) if after is None else (before, after)
+    return _git(repo, "diff", "--no-renames", "-U0", *ends, "--", path)
+
+
 def has_ref(repo: Path, ref: str) -> bool:
     proc = subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=repo, capture_output=True, check=False)
     return proc.returncode == 0

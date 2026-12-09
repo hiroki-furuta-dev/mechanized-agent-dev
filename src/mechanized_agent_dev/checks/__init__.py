@@ -9,6 +9,7 @@ from mechanized_agent_dev.checks import (
     protected,
     python_comments,
     python_lint,
+    python_mutation,
     python_test_first,
     python_test_settings,
     python_test_strength,
@@ -35,6 +36,7 @@ LANGUAGE: dict[str, dict[str, Check]] = {
         python_test_settings.NAME: python_test_settings.run,
         python_tests.NAME: python_tests.run,
         python_test_first.NAME: python_test_first.run,
+        python_mutation.NAME: python_mutation.run,
     },
 }
 
