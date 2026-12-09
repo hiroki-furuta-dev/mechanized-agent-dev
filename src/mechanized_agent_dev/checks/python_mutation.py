@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from mechanized_agent_dev import gitio, project, tools
 from mechanized_agent_dev.checks.python_test_strength import is_test_file
+from mechanized_agent_dev.checks.python_tests import DURATION
 from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
 from mechanized_agent_dev.checks.python_tests import spent as test_spent
 from mechanized_agent_dev.model import Context, Result
@@ -21,6 +22,8 @@ LIMIT = 10
 SHORTEST = 60.0
 SLOWEST = 900.0
 NO_TESTS = 5
+TAIL = 15
+TIMED_OUT = "テストが時間の上限までに終わらなかった"
 KILLED = "killed"
 ALIVE = "alive"
 UNKNOWN = "unknown"
@@ -50,9 +53,11 @@ FIX = (
     "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない)"
 )
 UNSOUND = (
-    "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない。"
+    "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない"
+    "(上は、変える前のコードでの実行の出力の終わり)。"
     "直し方: pytest の検査が落ちているなら、先にそれを直す。"
-    "pytest の検査が通っているなら、テストが git の管理の外のファイル(.gitignore で外したファイル、.git)に頼らないようにする"
+    "pytest の検査が通っているなら、テストが、実行する場所で変わるもの"
+    "(git の管理の外のファイル、.git、環境変数、道具の警告の文)に頼らないようにする"
 )
 
 
@@ -197,12 +202,17 @@ def related(directory: Path, tests: list[str], path: str) -> list[str]:
     return [name for name in tests if word.search((directory / name).read_text(encoding="utf-8"))] if stem else []
 
 
-def fails(directory: Path, timeout: float, *selected: str) -> bool:
+def test_run(directory: Path, timeout: float, *selected: str) -> tuple[bool, tuple[str, ...]]:
     try:
         proc = tools.pytest(directory, "-x", *selected, source=directory / tools.SOURCE_DIRECTORY, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return True
-    return proc.returncode not in (0, NO_TESTS)
+        return True, (TIMED_OUT,)
+    lines = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
+    return proc.returncode not in (0, NO_TESTS), lines
+
+
+def fails(directory: Path, timeout: float, *selected: str) -> bool:
+    return test_run(directory, timeout, *selected)[0]
 
 
 @dataclass
@@ -210,10 +220,14 @@ class Trial:
     directory: Path
     timeout: float
     unchanged: dict[tuple[str, ...], bool] = field(default_factory=dict[tuple[str, ...], bool])
+    trouble: tuple[str, ...] = ()
 
     def passes_unchanged(self, selected: tuple[str, ...]) -> bool:
         if selected not in self.unchanged:
-            self.unchanged[selected] = not fails(self.directory, self.timeout, *selected)
+            failed, lines = test_run(self.directory, self.timeout, *selected)
+            self.unchanged[selected] = not failed
+            if failed:
+                self.trouble = lines
         return self.unchanged[selected]
 
     def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> bool:
@@ -316,7 +330,7 @@ def run(context: Context) -> Result:
             cheapest_first(picked, nearby, test_spent), budget(test_seconds), verdict, time.monotonic
         )
     if alive is None:
-        return Result(NAME, False, tried, (UNSOUND,))
+        return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
     if not alive:
         return Result(NAME, True, tried)
     messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)

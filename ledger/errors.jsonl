@@ -1,2 +1,3 @@
 {"date": "2026-12-09", "kind": "scaffold-incomplete", "what": "init が空の誤りの台帳を置かず、入れた直後の最初の commit が台帳の検査で落ちた(入れ方のシナリオが見つけた)", "check": null}
 {"date": "2026-12-09", "kind": "suppression-written", "what": "シナリオとテストの下書きに抑止の記法(noqa、fmt: skip)と使わない関数を書いた。検査の前に読み返して消した(comments と ruff の検査が止める類型)", "check": null}
+{"date": "2026-12-09", "kind": "test-depends-on-place", "what": "足したテストが、標準エラーが空であることを確かめていて、道具の警告が出る場所(ファイルの写しの上)では落ちた。commit の前の mutation の検査が、変える前の実行で見つけた", "check": null}
