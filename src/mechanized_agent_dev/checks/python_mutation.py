@@ -28,6 +28,8 @@ KILLED = "killed"
 ALIVE = "alive"
 UNKNOWN = "unknown"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+SUMMARY = "short test summary info"
+OUTCOME = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 SKIPPED_NAMES = frozenset({"conftest.py"})
 COMPARISONS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str]] = {
     ast.Eq: (ast.NotEq, "== を != に変えた"),
@@ -202,17 +204,18 @@ def related(directory: Path, tests: list[str], path: str) -> list[str]:
     return [name for name in tests if word.search((directory / name).read_text(encoding="utf-8"))] if stem else []
 
 
-def test_run(directory: Path, timeout: float, *selected: str) -> tuple[bool, tuple[str, ...]]:
+def failed_tests(output: str) -> tuple[str, ...]:
+    _, found, summary = output.rpartition(SUMMARY)
+    return tuple(dict.fromkeys(OUTCOME.findall(summary))) if found else ()
+
+
+def test_run(directory: Path, timeout: float, *selected: str) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
     try:
         proc = tools.pytest(directory, "-x", *selected, source=directory / tools.SOURCE_DIRECTORY, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return True, (TIMED_OUT,)
+        return True, (TIMED_OUT,), ()
     lines = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
-    return proc.returncode not in (0, NO_TESTS), lines
-
-
-def fails(directory: Path, timeout: float, *selected: str) -> bool:
-    return test_run(directory, timeout, *selected)[0]
+    return proc.returncode not in (0, NO_TESTS), lines, failed_tests(proc.stdout)
 
 
 @dataclass
@@ -224,27 +227,37 @@ class Trial:
 
     def passes_unchanged(self, selected: tuple[str, ...]) -> bool:
         if selected not in self.unchanged:
-            failed, lines = test_run(self.directory, self.timeout, *selected)
+            failed, lines, _ = test_run(self.directory, self.timeout, *selected)
             self.unchanged[selected] = not failed
             if failed:
                 self.trouble = lines
         return self.unchanged[selected]
 
-    def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> bool:
+    def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> tuple[str, ...] | None:
         target = self.directory / mutant.path
         original = target.read_text(encoding="utf-8")
         target.write_text(mutant.source, encoding="utf-8")
         try:
-            return fails(self.directory, self.timeout, *selected)
+            failed, _, tests = test_run(self.directory, self.timeout, *selected)
         finally:
             target.write_text(original, encoding="utf-8")
+        return tests if failed else None
+
+    def caught(self, mutant: Mutant, selected: tuple[str, ...]) -> bool | None:
+        tests = self.fails_with(mutant, selected)
+        if tests is None:
+            return None
+        if tests and self.passes_unchanged(tests):
+            return True
+        return self.passes_unchanged(selected)
 
     def verdict(self, mutant: Mutant, near: tuple[str, ...]) -> str:
-        if near and self.fails_with(mutant, near) and self.passes_unchanged(near):
+        if near and self.caught(mutant, near):
             return KILLED
-        if not self.fails_with(mutant, ()):
+        caught = self.caught(mutant, ())
+        if caught is None:
             return ALIVE
-        return KILLED if self.passes_unchanged(()) else UNKNOWN
+        return KILLED if caught else UNKNOWN
 
 
 def survivors(
