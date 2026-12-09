@@ -959,6 +959,22 @@ CANARIES = (
         BYPASSED,
     ),
     Canary(
+        "コマンドの後の hook が、出力を教訓と照合しないようにする",
+        "hooks.py",
+        '    advice = lessons.advice(call.root, call.response, "output") if call.tool == "Bash" and call.response else ""',
+        '    advice = ""',
+        by_name("教訓: 成功として返ったコマンドの出力に失敗の文言があれば、合う教訓が出る"),
+        BYPASSED,
+    ),
+    Canary(
+        "コマンドの後の hook が、標準エラーの出力を読まないようにする",
+        "hooks.py",
+        'RESPONSE_KEYS = ("stderr", "stdout")',
+        'RESPONSE_KEYS = ("stdout",)',
+        by_name("教訓: 成功として返ったコマンドの出力に失敗の文言があれば、合う教訓が出る"),
+        BYPASSED,
+    ),
+    Canary(
         "コードを壊す検査が、落ちなかった変更を数えない",
         "checks/python_mutation.py",
         "    if not alive:",

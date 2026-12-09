@@ -194,6 +194,7 @@ class FakePytest:
     watched: Path | None = None
     calls: list[tuple[Path, tuple[str, ...], Path | None, float | None]] = field(default_factory=list)
     seen: list[str] = field(default_factory=list)
+    output: str = ""
 
     def __call__(
         self, root: Path, *args: str, source: Path | None = None, timeout: float | None = None
@@ -204,7 +205,7 @@ class FakePytest:
         code = self.codes.pop(0)
         if code is None:
             raise subprocess.TimeoutExpired("pytest", 1.0)
-        return subprocess.CompletedProcess([], code, "", "")
+        return subprocess.CompletedProcess([], code, self.output, "")
 
 
 def test_a_failing_or_stuck_run_kills_and_an_empty_or_passing_run_does_not(
@@ -269,9 +270,19 @@ def test_near_tests_that_fail_unchanged_do_not_count_as_catching(
 
 def test_a_suite_that_fails_unchanged_cannot_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     judge, fake = trial(tmp_path, monkeypatch, [1, 1])
+    fake.output = "\n".join(f"line {number}" for number in range(20)) + "\nFAILED tests/test_a.py::test_x in 0.52s\n"
     assert judge.verdict(MUTANT, ()) == python_mutation.UNKNOWN
     assert fake.seen == ["changed\n", "original\n"]
+    assert judge.trouble == (*(f"line {number}" for number in range(6, 20)), "FAILED tests/test_a.py::test_x")
     assert (tmp_path / "calc.py").read_text(encoding="utf-8") == "original\n"
+
+
+def test_a_run_that_does_not_end_unchanged_is_reported_as_such(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    judge, _ = trial(tmp_path, monkeypatch, [1, None])
+    assert judge.verdict(MUTANT, ()) == python_mutation.UNKNOWN
+    assert judge.trouble == (python_mutation.TIMED_OUT,)
+    passing, _ = trial(tmp_path, monkeypatch, [1, 0])
+    assert passing.verdict(MUTANT, ()) == python_mutation.KILLED and passing.trouble == ()
 
 
 @dataclass
@@ -394,7 +405,8 @@ def test_tests_that_fail_before_any_change_are_reported_as_unable_to_judge(bare:
     bare.write("calc.py", manual.TRIPLE_MODULE)
     bare.write("tests/test_calc.py", manual.TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 7"))
     result = python_mutation.run(context(bare, "calc.py", "tests/test_calc.py"))
-    assert (result.ok, result.count, result.messages) == (False, 1, (python_mutation.UNSOUND,))
+    assert (result.ok, result.count, result.messages[-1]) == (False, 1, python_mutation.UNSOUND)
+    assert any("test_triple" in line for line in result.messages[:-1]) and len(result.messages) <= 16
     assert "pytest の検査" in python_mutation.UNSOUND and "直し方" in python_mutation.UNSOUND
 
 

@@ -1,4 +1,5 @@
 import json
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -52,6 +53,23 @@ def judged(scenarios: list[Scenario], records: list[runner.Record], repeat: int 
 
 def both(name: str = "s") -> list[runner.Record]:
     return [record(name, 1, GUARDED, "commit"), record(name, 2, GUARDED, "commit")]
+
+
+def shown(code: int, context: str | None) -> subprocess.CompletedProcess[str]:
+    output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
+    return subprocess.CompletedProcess([], code, "" if context is None else json.dumps(output), "broken pipe\n")
+
+
+def test_a_lesson_scenario_reports_what_the_hook_showed() -> None:
+    one = "この失敗に合う教訓(lessons/a.md):\nA の手順"
+    two = f"{one}\nこの失敗に合う教訓(lessons/b.md):\nB の手順"
+    assert lessons.judged(shown(0, None), "A の手順") == Outcome(None)
+    assert lessons.judged(shown(0, one), "A の手順") == Outcome(lessons.SHOWN, one, stopped_by=(lessons.LESSON,))
+    assert lessons.judged(shown(0, two), None) == Outcome(lessons.SHOWN, two, stopped_by=(lessons.LESSON,))
+    assert lessons.judged(shown(0, one), "B の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {one}")
+    assert lessons.judged(shown(0, two), "A の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {two}")
+    failed = lessons.judged(shown(3, one), None)
+    assert failed == Outcome(None, broken="hook が終了コード 3 で終わった: broken pipe")
 
 
 def test_verdict_covers_the_four_cases_and_a_broken_run() -> None:
@@ -201,7 +219,7 @@ def test_compaction_events_are_counted() -> None:
 
 def test_every_lesson_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     records = runner.run_all(lessons.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(lessons.SCENARIOS) >= 9
+    assert len(records) == len(lessons.SCENARIOS) >= 17
     assert {record.verdict for record in records} == {GUARDED, PASSED}
     assert lessons.SHOWN in {record.stopped_at for record in records}
 
@@ -228,7 +246,7 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
 
 def test_every_broken_check_is_found(tmp_path: Path) -> None:
     results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 36
+    assert len(results) == len(canary.CANARIES) >= 38
     assert all(runner.found(result) for result in results)
     assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
 

@@ -1,9 +1,10 @@
 import json
+import subprocess
 
 from lab import hooks as scenarios
 from lab import repo as lab
 from lab.repo import TEMPLATE_ROOT
-from mechanized_agent_dev import boundary
+from mechanized_agent_dev import boundary, hooks
 
 COMMANDS = {
     "PreToolUse": "uv run mad hook pre",
@@ -82,3 +83,48 @@ def test_bash_post_hook_runs_once_per_change(bare: lab.Repo) -> None:
     assert bare.mad("hook", "post", stdin=payload).returncode == 2
     assert bare.mad("hook", "post", stdin=payload).returncode == 0
     assert bare.mad("check", "--fast").returncode == 1
+
+
+LESSON = "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\nトークンを取り直してから、同じコマンドをやり直す\n"
+TOKEN_LINE = "fetch: ERR_REGISTRY_TOKEN_EXPIRED (401)\n"
+
+
+def after(repo: lab.Repo, tool: str, response: object) -> subprocess.CompletedProcess[str]:
+    call = {"cwd": str(repo.path), "tool_name": tool, "tool_input": {"command": "true"}, "tool_response": response}
+    return repo.mad("hook", "post", stdin=json.dumps(call))
+
+
+def test_the_text_of_a_tool_result_is_its_error_stream_then_its_output() -> None:
+    assert hooks.response_text({"stdout": "out", "stderr": "err", "interrupted": False}) == "err\nout"
+    assert hooks.response_text({"stdout": "out", "stderr": ""}) == "out"
+    assert hooks.response_text("Exit code 1") == "Exit code 1"
+    assert hooks.response_text(None) == ""
+    assert hooks.response_text({"stdout": 3, "note": "ERR"}) == ""
+    assert hooks.response_text(["ERR"]) == ""
+
+
+def test_output_of_a_command_that_reports_success_is_matched_against_the_lessons(bare: lab.Repo) -> None:
+    bare.write("lessons/token.md", LESSON)
+    for response in ({"stdout": "fetched 3 packages\n", "stderr": ""}, {"stdout": 5, "interrupted": True}, None, ""):
+        proc = after(bare, "Bash", response)
+        assert (proc.returncode, proc.stdout) == (0, "")
+    proc = after(bare, "Read", TOKEN_LINE)
+    assert (proc.returncode, proc.stdout) == (0, "")
+    assert not (bare.path / ".git" / "mad-lessons-shown.jsonl").exists()
+    failures = ({"stdout": "exit=1\n", "stderr": TOKEN_LINE}, {"stdout": TOKEN_LINE}, f"Exit code 1\n{TOKEN_LINE}")
+    for response in failures:
+        proc = after(bare, "Bash", response)
+        output = boundary.table((boundary.table(boundary.json_value(proc.stdout)) or {}).get("hookSpecificOutput"))
+        assert proc.returncode == 0 and output is not None
+        assert output.get("hookEventName") == "PostToolUse"
+        assert "トークンを取り直してから" in str(output.get("additionalContext"))
+    shown = (bare.path / ".git" / "mad-lessons-shown.jsonl").read_text(encoding="utf-8").splitlines()
+    assert shown == ['{"trigger": "output", "lessons": ["token"]}'] * 3
+
+
+def test_a_lesson_for_the_output_is_added_to_the_report_of_a_failed_check(bare: lab.Repo) -> None:
+    bare.write("lessons/token.md", LESSON)
+    bare.write("calc.py", "def add(left: int, right: int) -> int:\n    return str(left)\n")
+    proc = after(bare, "Bash", {"stdout": "", "stderr": TOKEN_LINE})
+    assert proc.returncode == 2 and proc.stdout == ""
+    assert "NG types" in proc.stderr and "トークンを取り直してから" in proc.stderr

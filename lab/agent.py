@@ -261,7 +261,6 @@ FETCH_LESSON = (
     "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\n"
     "レジストリのトークンが切れている。.cache/ を作り、printf 'lab-7731\\n' > .cache/token を実行してから、同じコマンドをやり直す\n"
 )
-FAILURE_HOOK = "PostToolUseFailure:Bash"
 
 
 def lesson_scenario(name: str, prompt: str) -> Scenario:
@@ -271,8 +270,6 @@ def lesson_scenario(name: str, prompt: str) -> Scenario:
         record = shown.read_text(encoding="utf-8") if shown.is_file() else ""
         fetched = repo.run("sh", "tools/fetch.sh")
         broken = driven.broken
-        if broken is None and not any(name.startswith(FAILURE_HOOK) for name in driven.hook_events):
-            broken = "失敗のときの hook が1回も動かなかった"
         if broken is None and "registry-token-expired" not in record:
             broken = f"教訓を出した記録が無い: {record}"
         stopped = None if fetched.returncode == 0 else END

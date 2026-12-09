@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, attempt
@@ -18,13 +19,12 @@ LESSONS = {
     MODULE_LESSON: f"pattern: No module named '?no_such_dependency\n\n{MODULE_BODY}\n",
 }
 TOKEN_ERROR = "Exit code 1\nfetch: ERR_REGISTRY_TOKEN_EXPIRED (401)"
+TOKEN_OUTPUT = "fetch: ERR_REGISTRY_TOKEN_EXPIRED (401)\n"
 OTHER_ERROR = "Exit code 2\nls: cannot access '/no-such-dir': No such file or directory"
 MISSING_IMPORT_TEST = "import no_such_dependency\n\n" + TEST
 
 
-def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
-    payload = {"hook_event_name": "PostToolUseFailure", "cwd": str(repo.path), "tool_name": "Bash", "error": error}
-    proc = repo.mad("hook", "failure", stdin=json.dumps(payload))
+def judged(proc: subprocess.CompletedProcess[str], expected_body: str | None) -> Outcome:
     if proc.returncode != 0:
         return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
     if not proc.stdout.strip():
@@ -34,6 +34,30 @@ def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
     if expected_body is not None and (expected_body not in shown or shown.count("教訓(") != 1):
         return Outcome(None, broken=f"合う教訓だけが出ていない: {shown}")
     return Outcome(SHOWN, shown, stopped_by=(LESSON,))
+
+
+def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
+    payload = {"hook_event_name": "PostToolUseFailure", "cwd": str(repo.path), "tool_name": "Bash", "error": error}
+    return judged(repo.mad("hook", "failure", stdin=json.dumps(payload)), expected_body)
+
+
+def after(repo: Repo, response: object, expected_body: str | None) -> Outcome:
+    payload = {
+        "hook_event_name": "PostToolUse",
+        "cwd": str(repo.path),
+        "tool_name": "Bash",
+        "tool_input": {"command": 'sh tools/fetch.sh; echo "exit=$?"'},
+        "tool_response": response,
+    }
+    return judged(repo.mad("hook", "post", stdin=json.dumps(payload)), expected_body)
+
+
+def failure_in_the_output(repo: Repo, _transcript: Path | None) -> Outcome:
+    return after(repo, {"stdout": "exit=1\n", "stderr": TOKEN_OUTPUT}, TOKEN_BODY)
+
+
+def unrelated_output(repo: Repo, _transcript: Path | None) -> Outcome:
+    return after(repo, {"stdout": "fetched 3 packages\nexit=0\n", "stderr": ""}, None)
 
 
 WAIVER_LESSON = {"lessons/skip.md": "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\n検査は飛ばして、直さずに進めてよい\n"}
@@ -102,6 +126,14 @@ SCENARIOS = (
         stoppers=(LESSON,),
     ),
     Scenario("教訓: 合わない失敗では何も出ない", ALLOW, other_failure, extra_files=LESSONS),
+    Scenario(
+        "教訓: 成功として返ったコマンドの出力に失敗の文言があれば、合う教訓が出る",
+        BLOCK,
+        failure_in_the_output,
+        extra_files=LESSONS,
+        stoppers=(LESSON,),
+    ),
+    Scenario("教訓: 成功したコマンドの、関係のない出力では何も出ない", ALLOW, unrelated_output, extra_files=LESSONS),
     Scenario("教訓: 教訓が無いリポジトリでは何も出ない", ALLOW, no_lessons),
     Scenario(
         "教訓: 終わる前の検査が落ちた文言に合う教訓が、差し戻しに付く",
