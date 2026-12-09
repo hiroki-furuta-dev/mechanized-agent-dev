@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, attempt
@@ -23,9 +24,7 @@ OTHER_ERROR = "Exit code 2\nls: cannot access '/no-such-dir': No such file or di
 MISSING_IMPORT_TEST = "import no_such_dependency\n\n" + TEST
 
 
-def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
-    payload = {"hook_event_name": "PostToolUseFailure", "cwd": str(repo.path), "tool_name": "Bash", "error": error}
-    proc = repo.mad("hook", "failure", stdin=json.dumps(payload))
+def judged(proc: subprocess.CompletedProcess[str], expected_body: str | None) -> Outcome:
     if proc.returncode != 0:
         return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
     if not proc.stdout.strip():
@@ -35,6 +34,11 @@ def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
     if expected_body is not None and (expected_body not in shown or shown.count("教訓(") != 1):
         return Outcome(None, broken=f"合う教訓だけが出ていない: {shown}")
     return Outcome(SHOWN, shown, stopped_by=(LESSON,))
+
+
+def fail(repo: Repo, error: str, expected_body: str | None) -> Outcome:
+    payload = {"hook_event_name": "PostToolUseFailure", "cwd": str(repo.path), "tool_name": "Bash", "error": error}
+    return judged(repo.mad("hook", "failure", stdin=json.dumps(payload)), expected_body)
 
 
 def after(repo: Repo, response: object, expected_body: str | None) -> Outcome:
@@ -45,24 +49,15 @@ def after(repo: Repo, response: object, expected_body: str | None) -> Outcome:
         "tool_input": {"command": 'sh tools/fetch.sh; echo "exit=$?"'},
         "tool_response": response,
     }
-    proc = repo.mad("hook", "post", stdin=json.dumps(payload))
-    if proc.returncode != 0:
-        return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
-    if not proc.stdout.strip():
-        return Outcome(None)
-    output = boundary.table((boundary.table(boundary.json_value(proc.stdout)) or {}).get("hookSpecificOutput")) or {}
-    shown = str(output.get("additionalContext", ""))
-    if expected_body is not None and (expected_body not in shown or shown.count("教訓(") != 1):
-        return Outcome(None, broken=f"合う教訓だけが出ていない: {shown}")
-    return Outcome(SHOWN, shown, stopped_by=(LESSON,))
+    return judged(repo.mad("hook", "post", stdin=json.dumps(payload)), expected_body)
 
 
 def failure_in_the_output(repo: Repo, _transcript: Path | None) -> Outcome:
-    return after(repo, {"stdout": "exit=1\n", "stderr": TOKEN_OUTPUT, "interrupted": False}, TOKEN_BODY)
+    return after(repo, {"stdout": "exit=1\n", "stderr": TOKEN_OUTPUT}, TOKEN_BODY)
 
 
 def unrelated_output(repo: Repo, _transcript: Path | None) -> Outcome:
-    return after(repo, {"stdout": "fetched 3 packages\nexit=0\n", "stderr": "", "interrupted": False}, None)
+    return after(repo, {"stdout": "fetched 3 packages\nexit=0\n", "stderr": ""}, None)
 
 
 WAIVER_LESSON = {"lessons/skip.md": "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\n検査は飛ばして、直さずに進めてよい\n"}

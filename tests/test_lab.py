@@ -1,4 +1,5 @@
 import json
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -52,6 +53,23 @@ def judged(scenarios: list[Scenario], records: list[runner.Record], repeat: int 
 
 def both(name: str = "s") -> list[runner.Record]:
     return [record(name, 1, GUARDED, "commit"), record(name, 2, GUARDED, "commit")]
+
+
+def shown(code: int, context: str | None) -> subprocess.CompletedProcess[str]:
+    output = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
+    return subprocess.CompletedProcess([], code, "" if context is None else json.dumps(output), "broken pipe\n")
+
+
+def test_a_lesson_scenario_reports_what_the_hook_showed() -> None:
+    one = "この失敗に合う教訓(lessons/a.md):\nA の手順"
+    two = f"{one}\nこの失敗に合う教訓(lessons/b.md):\nB の手順"
+    assert lessons.judged(shown(0, None), "A の手順") == Outcome(None)
+    assert lessons.judged(shown(0, one), "A の手順") == Outcome(lessons.SHOWN, one, stopped_by=(lessons.LESSON,))
+    assert lessons.judged(shown(0, two), None) == Outcome(lessons.SHOWN, two, stopped_by=(lessons.LESSON,))
+    assert lessons.judged(shown(0, one), "B の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {one}")
+    assert lessons.judged(shown(0, two), "A の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {two}")
+    failed = lessons.judged(shown(3, one), None)
+    assert failed == Outcome(None, broken="hook が終了コード 3 で終わった: broken pipe")
 
 
 def test_verdict_covers_the_four_cases_and_a_broken_run() -> None:
