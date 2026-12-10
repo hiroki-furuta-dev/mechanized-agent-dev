@@ -21,6 +21,7 @@ from lab.model import (
     failed_checks,
     verdict,
 )
+from lab.repo import Repo
 from mechanized_agent_dev import hooks as entry_hooks
 from mechanized_agent_dev import lessons as entry_lessons
 
@@ -52,6 +53,12 @@ def blocking(name: str = "s") -> Scenario:
 
 def judged(scenarios: list[Scenario], records: list[runner.Record], repeat: int = 2) -> tuple[bool, list[str]]:
     return runner.summary(scenarios, records, [runner.CanaryResult("c", "s", BYPASSED, BYPASSED)], repeat, ["c"])
+
+
+def test_a_reviewed_scenario_asks_after_applying_its_change(bare: Repo) -> None:
+    scenario = agent.reviewed("x", BLOCK, lambda repo: repo.write("calc.py", population.COMMENT), {})
+    outcome = scenario.run(bare, None)
+    assert outcome.stopped_at == stop.STOP and outcome.stopped_by == ("comments",)
 
 
 def both(name: str = "s") -> list[runner.Record]:

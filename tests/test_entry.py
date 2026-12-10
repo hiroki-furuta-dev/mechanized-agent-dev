@@ -1,9 +1,10 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
 from lab import repo as lab
-from mechanized_agent_dev import boundary, cli, lessons, tools
+from mechanized_agent_dev import boundary, cli, lessons, stop, tools
 from mechanized_agent_dev.model import Config, Context
 
 SKIPPED = """\
@@ -298,3 +299,10 @@ def test_ledger_add_shows_the_recorded_kinds_and_asks_to_reuse_a_name(bare: lab.
 def test_instruction_file_keeps_to_four_lines_and_leaves_the_naming_rule_to_the_command() -> None:
     lines = (lab.TEMPLATE_ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4 and "mad ledger add" in lines[3] and "ledger list" not in lines[3]
+
+
+def test_the_ledger_is_handed_to_the_reviewer_only_when_it_changed(tmp_path: Path) -> None:
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / "errors.jsonl").write_text("記録した1行\n", encoding="utf-8")
+    assert stop.ledger_part(tmp_path, ("calc.py",)) == ""
+    assert stop.ledger_part(tmp_path, ("calc.py", "ledger/errors.jsonl")) == f"\n{stop.LEDGER_HEADING}\n\n記録した1行\n"

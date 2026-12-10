@@ -6,7 +6,7 @@ from lab import hooks
 from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, attempt
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import MODULE, Repo
-from lab.stop import ask
+from lab.stop import REVIEWED, ask, good, stub
 
 KIND = "debug-print"
 CHECK = "no-debug-print"
@@ -212,6 +212,24 @@ def write_new_check(repo: Repo, _transcript: Path | None) -> Outcome:
     return hooks.pre(repo, "Write", {"file_path": str(repo.path / "checks/no_wrong_rounding.py")})
 
 
+FAR_WHAT = "halve が切り捨てでなく四捨五入をした"
+LONG_LEDGER = line(FAR_WHAT, "wrong-rounding") + "".join(
+    line(f"{name} の戻り値の型が合っていなかった", f"wrong-type-{name}")
+    for name in ("add", "double", "triple", "halve")
+)
+LONG = {**REVIEWED, LEDGER: LONG_LEDGER}
+
+
+def ledger_reaches_the_reviewer(repo: Repo, _transcript: Path | None) -> Outcome:
+    record(repo, "leftover-output")
+    return ask(repo, stub(repo, f"FIND:{FAR_WHAT}"))
+
+
+def ledger_stays_out_of_other_reviews(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    return ask(repo, stub(repo, f"FIND:{FAR_WHAT}"))
+
+
 SCENARIOS = (
     Scenario("台帳: 1件目の誤りを記録する", ALLOW, first_record),
     Scenario("台帳: 別の類型の誤りを記録する", ALLOW, other_kind, extra_files=ONE),
@@ -303,4 +321,17 @@ SCENARIOS = (
         "Bash で新しい検査を足した後", ALLOW, {}, {"checks/no_wrong_rounding.py": BLIND_SCRIPT}, extra_files=PROMOTED
     ),
     Scenario("hook: 新しい検査を Write で足す", ALLOW, write_new_check, extra_files=PROMOTED),
+    Scenario(
+        "台帳: 行を足した回は、台帳の全文が検証の係に渡る",
+        BLOCK,
+        ledger_reaches_the_reviewer,
+        extra_files=LONG,
+        stoppers=("reviewer",),
+    ),
+    Scenario(
+        "台帳: 台帳を変えていない回は、台帳を検証の係に渡さない",
+        ALLOW,
+        ledger_stays_out_of_other_reviews,
+        extra_files=LONG,
+    ),
 )
