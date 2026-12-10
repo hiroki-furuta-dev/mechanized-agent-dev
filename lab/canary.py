@@ -273,7 +273,7 @@ CANARIES = (
     Canary(
         "教訓の照合が何にも合わないようにする",
         "lessons.py",
-        "    return [lesson for lesson in lessons if lesson.pattern.search(text[:TEXT_LIMIT])][:LIMIT]",
+        "    return [lesson for lesson in lessons if any(lesson.pattern.search(part) for part in parts)][:LIMIT]",
         "    return [lesson for lesson in lessons if not text][:LIMIT]",
         by_name("教訓: 仕込んだ失敗の文言では、合う教訓だけが出る"),
         BYPASSED,
@@ -281,7 +281,7 @@ CANARIES = (
     Canary(
         "教訓の照合が何にでも合うようにする",
         "lessons.py",
-        "    return [lesson for lesson in lessons if lesson.pattern.search(text[:TEXT_LIMIT])][:LIMIT]",
+        "    return [lesson for lesson in lessons if any(lesson.pattern.search(part) for part in parts)][:LIMIT]",
         "    return [lesson for lesson in lessons if text][:LIMIT]",
         by_name("教訓: 合わない失敗では何も出ない"),
         WRONGLY_STOPPED,
@@ -905,10 +905,18 @@ CANARIES = (
     Canary(
         "長い失敗の文言を全部照合する",
         "lessons.py",
-        "lesson.pattern.search(text[:TEXT_LIMIT])",
-        "lesson.pattern.search(text)",
-        by_name("教訓: 長い失敗の文言は、先頭の決まった長さだけを照合する"),
+        "    parts = windows(text)",
+        "    parts = (text,)",
+        by_name("教訓: 長い失敗の文言は、先頭と末尾の決まった長さだけを照合する"),
         WRONGLY_STOPPED,
+    ),
+    Canary(
+        "長い失敗の文言の末尾を照合しない",
+        "lessons.py",
+        "(text[:TEXT_LIMIT], text[-TEXT_LIMIT:])",
+        "(text[:TEXT_LIMIT],)",
+        by_name("教訓: 長い出力の末尾にある失敗の文言にも、合う教訓が出る"),
+        BYPASSED,
     ),
     Canary(
         "手元だけの設定を読まないようにする",

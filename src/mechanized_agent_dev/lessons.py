@@ -68,9 +68,14 @@ def read(root: Path) -> list[tuple[str, Lesson | str]]:
     ]
 
 
+def windows(text: str) -> tuple[str, ...]:
+    return (text,) if len(text) <= TEXT_LIMIT else (text[:TEXT_LIMIT], text[-TEXT_LIMIT:])
+
+
 def match(root: Path, text: str) -> list[Lesson]:
     lessons = [found for _, found in read(root) if isinstance(found, Lesson)]
-    return [lesson for lesson in lessons if lesson.pattern.search(text[:TEXT_LIMIT])][:LIMIT]
+    parts = windows(text)
+    return [lesson for lesson in lessons if any(lesson.pattern.search(part) for part in parts)][:LIMIT]
 
 
 def render(lessons: list[Lesson]) -> str:
