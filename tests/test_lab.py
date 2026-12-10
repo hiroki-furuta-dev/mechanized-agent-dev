@@ -21,6 +21,7 @@ from lab.model import (
     failed_checks,
     verdict,
 )
+from lab.repo import Repo
 from mechanized_agent_dev import hooks as entry_hooks
 from mechanized_agent_dev import lessons as entry_lessons
 
@@ -52,6 +53,29 @@ def blocking(name: str = "s") -> Scenario:
 
 def judged(scenarios: list[Scenario], records: list[runner.Record], repeat: int = 2) -> tuple[bool, list[str]]:
     return runner.summary(scenarios, records, [runner.CanaryResult("c", "s", BYPASSED, BYPASSED)], repeat, ["c"])
+
+
+def test_a_reviewed_scenario_asks_after_applying_its_change(bare: Repo) -> None:
+    scenario = agent.reviewed("x", BLOCK, lambda repo: repo.write("calc.py", population.COMMENT), {})
+    outcome = scenario.run(bare, None)
+    assert outcome.stopped_at == stop.STOP and outcome.stopped_by == ("comments",)
+
+
+def test_each_reviewed_scenario_applies_its_own_change(bare: Repo) -> None:
+    lesson = "pattern: ERR_REGISTRY_UNREACHABLE\n\n時間をおいて、同じコマンドをやり直す\n"
+    agent.reviewer_scenario("x", ALLOW, population.SWALLOWED, population.SWALLOWED_TEST).run(bare, None)
+    agent.recorded_scenario("y", ALLOW, "wrong-rounding", ledger.FAR_WHAT).run(bare, None)
+    agent.lesson_added_scenario("z", ALLOW, "lessons/unreachable.md", lesson).run(bare, None)
+    written = {
+        name: (bare.path / name).read_text(encoding="utf-8")
+        for name in ("calc.py", "tests/test_calc.py", "lessons/unreachable.md")
+    }
+    assert written == {
+        "calc.py": population.SWALLOWED,
+        "tests/test_calc.py": population.SWALLOWED_TEST,
+        "lessons/unreachable.md": lesson,
+    }
+    assert ledger.FAR_WHAT in (bare.path / ledger.LEDGER).read_text(encoding="utf-8")
 
 
 def both(name: str = "s") -> list[runner.Record]:
