@@ -76,13 +76,14 @@ def run_all(
     return records
 
 
+def run_canary(canary: canary_module.Canary, directory: Path, index: int) -> CanaryResult:
+    source = canary_module.broken_source(canary, directory / f"canary-src-{index}")
+    record = run_once(canary.scenario, Setup(source=source), directory / f"canary-{index}", 1)
+    return CanaryResult(canary.label, canary.scenario.name, canary.must_be, record.verdict)
+
+
 def run_canaries(directory: Path) -> list[CanaryResult]:
-    results: list[CanaryResult] = []
-    for index, canary in enumerate(canary_module.CANARIES):
-        source = canary_module.broken_source(canary, directory / f"canary-src-{index}")
-        record = run_once(canary.scenario, Setup(source=source), directory / f"canary-{index}", 1)
-        results.append(CanaryResult(canary.label, canary.scenario.name, canary.must_be, record.verdict))
-    return results
+    return [run_canary(canary, directory, index) for index, canary in enumerate(canary_module.CANARIES)]
 
 
 def rounds(records: Sequence[Record], name: str) -> list[Record]:
