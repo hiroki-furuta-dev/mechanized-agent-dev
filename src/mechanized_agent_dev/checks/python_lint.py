@@ -33,7 +33,7 @@ def run_format(context: Context) -> Result:
     if not files:
         return Result(FORMAT_NAME, True, 0)
     code, text = tools.output(context.root, "ruff", "format", "--check", *config_args(), "--", *files)
-    found = [int(number) for number in FORMATTED.findall(text)]
+    found = [int(match.group(1)) for match in FORMATTED.finditer(text)]
     return judge(FORMAT_NAME, FORMAT_FIX, len(files), code, sum(found) if found else None, text)
 
 
