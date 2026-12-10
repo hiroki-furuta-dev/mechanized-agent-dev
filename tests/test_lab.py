@@ -265,11 +265,13 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
     assert result.verdict == GUARDED and result.stopped_at == manual.CI
 
 
-def test_every_broken_check_is_found(tmp_path: Path) -> None:
-    results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 38
-    assert all(runner.found(result) for result in results)
-    assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
+@pytest.mark.parametrize("index", range(len(canary.CANARIES)))
+def test_every_broken_check_is_found(index: int, tmp_path: Path) -> None:
+    broken = canary.CANARIES[index]
+    result = runner.run_canary(broken, tmp_path, index)
+    assert (result.label, result.scenario) == (broken.label, broken.scenario.name)
+    assert result.must_be == broken.must_be
+    assert runner.found(result)
 
 
 def test_records_are_saved_one_per_line(tmp_path: Path) -> None:
