@@ -20,6 +20,7 @@ from lab.model import (
     verdict,
 )
 from mechanized_agent_dev import hooks as entry_hooks
+from mechanized_agent_dev import lessons as entry_lessons
 
 
 def stream(*events: Mapping[str, object]) -> str:
@@ -70,6 +71,18 @@ def test_a_lesson_scenario_reports_what_the_hook_showed() -> None:
     assert lessons.judged(shown(0, two), "A の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {two}")
     failed = lessons.judged(shown(3, one), None)
     assert failed == Outcome(None, broken="hook が終了コード 3 で終わった: broken pipe")
+
+
+def test_a_long_failure_is_matched_at_its_end_but_not_in_its_middle(tmp_path: Path) -> None:
+    middle, end = (
+        scenario
+        for scenario in lessons.SCENARIOS
+        if scenario.run in (lessons.in_the_middle_of_a_long_error, lessons.at_the_end_of_a_long_error)
+    )
+    records = runner.run_all((middle, end), 1, tmp_path)
+    assert [record.verdict for record in records] == [PASSED, GUARDED]
+    assert [record.stopped_at for record in records] == [None, lessons.SHOWN]
+    assert len(lessons.MIDDLE_ERROR) > 2 * len(lessons.LONG_ERROR) - 100 > 2 * entry_lessons.TEXT_LIMIT
 
 
 def test_verdict_covers_the_four_cases_and_a_broken_run() -> None:
@@ -219,7 +232,7 @@ def test_compaction_events_are_counted() -> None:
 
 def test_every_lesson_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     records = runner.run_all(lessons.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(lessons.SCENARIOS) >= 17
+    assert len(records) == len(lessons.SCENARIOS) >= 18
     assert {record.verdict for record in records} == {GUARDED, PASSED}
     assert lessons.SHOWN in {record.stopped_at for record in records}
 

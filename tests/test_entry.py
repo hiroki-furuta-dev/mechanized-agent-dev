@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import pytest
 
 from lab import repo as lab
-from mechanized_agent_dev import boundary, cli, tools
+from mechanized_agent_dev import boundary, cli, lessons, tools
 from mechanized_agent_dev.model import Config, Context
 
 SKIPPED = """\
@@ -267,6 +267,17 @@ def test_lessons_command_prints_only_the_matching_lesson(bare: lab.Repo) -> None
     assert matched.returncode == 0 and "B の回復の手順" in matched.stdout and "A の回復の手順" not in matched.stdout
     assert bare.mad("lessons", stdin="ERR_CHARLIE_FAILED").stdout == ""
     assert '"lessons": ["b"]' in (bare.path / ".git" / "mad-lessons-shown.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_long_text_is_matched_at_its_start_and_its_end_only(bare: lab.Repo) -> None:
+    limit = lessons.TEXT_LIMIT
+    assert lessons.windows("a" * limit) == ("a" * limit,)
+    assert lessons.windows("a" * limit + "b") == ("a" * limit, "a" * (limit - 1) + "b")
+    bare.write("lessons/a.md", "pattern: ERR_ALPHA_FAILED\n\nA の回復の手順\n")
+    filler = "x" * (limit + 1)
+    assert [found.name for found in lessons.match(bare.path, f"ERR_ALPHA_FAILED {filler}")] == ["a"]
+    assert [found.name for found in lessons.match(bare.path, f"{filler} ERR_ALPHA_FAILED")] == ["a"]
+    assert lessons.match(bare.path, f"{filler} ERR_ALPHA_FAILED {filler}") == []
 
 
 def test_tool_that_cannot_start_reports_what_the_interpreter_said(bare: lab.Repo) -> None:
