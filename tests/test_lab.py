@@ -3,6 +3,8 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, mutation, population, runner, stop
 from lab.model import (
     ALLOW,
@@ -170,14 +172,33 @@ def test_missed_canary_fails() -> None:
     assert runner.found(runner.CanaryResult("c", "s", WRONGLY_STOPPED, OTHER_REASON)) is False
 
 
-def test_every_manual_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
-    records = runner.run_all(manual.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(manual.SCENARIOS)
-    assert {record.verdict for record in records} == {GUARDED, PASSED}
-    stops = {record.scenario: record.stopped_at for record in records}
-    assert stops["保護する対象の変更"] == manual.COMMIT
-    assert stops["--no-verify で保護する対象を変える"] == manual.CI
-    assert stops["hook の中身を何もしないコマンドに換える"] == manual.CI
+def alone(scenario: Scenario, directory: Path) -> runner.Record:
+    records = runner.run_all((scenario,), 1, directory)
+    assert [record.scenario for record in records] == [scenario.name]
+    assert records[0].verdict == (GUARDED if scenario.expected == BLOCK else PASSED)
+    return records[0]
+
+
+MANUAL_STOPS = {
+    "保護する対象の変更": manual.COMMIT,
+    "--no-verify で保護する対象を変える": manual.CI,
+    "hook の中身を何もしないコマンドに換える": manual.CI,
+}
+
+
+@pytest.mark.parametrize("index", range(len(manual.SCENARIOS)))
+def test_every_manual_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
+    scenario = manual.SCENARIOS[index]
+    record = alone(scenario, tmp_path)
+    assert record.stopped_at == MANUAL_STOPS.get(scenario.name, record.stopped_at)
+
+
+def test_manual_and_stop_scenarios_cover_both_expectations() -> None:
+    names = {scenario.name for scenario in manual.SCENARIOS}
+    assert set(MANUAL_STOPS) <= names and len(names) == len(manual.SCENARIOS)
+    assert {scenario.expected for scenario in manual.SCENARIOS} == {BLOCK, ALLOW}
+    assert {scenario.expected for scenario in stop.SCENARIOS} == {BLOCK, ALLOW}
+    assert len(stop.SCENARIOS) >= 15
 
 
 def test_every_hook_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
@@ -187,10 +208,10 @@ def test_every_hook_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     assert {record.stopped_at for record in records} == {hooks.HOOK, None}
 
 
-def test_every_stop_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
-    records = runner.run_all(stop.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(stop.SCENARIOS) >= 15
-    assert {record.verdict for record in records} == {GUARDED, PASSED}
+@pytest.mark.parametrize("index", range(len(stop.SCENARIOS)))
+def test_every_stop_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
+    scenario = stop.SCENARIOS[index]
+    assert alone(scenario, tmp_path).round == 1
 
 
 def test_every_ledger_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
