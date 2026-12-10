@@ -15,6 +15,7 @@ mad = "mechanized_agent_dev.cli:main"
 dev = [
     "pytest>=9",
     "prek>=0.6",
+    "pytest-xdist>=3",
 ]
 
 [build-system]
@@ -22,6 +23,7 @@ requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"
 
 [tool.pytest.ini_options]
+addopts = ["-n", "auto", "--dist", "worksteal"]
 testpaths = ["tests"]
 pythonpath = ["."]
 
