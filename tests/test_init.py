@@ -7,6 +7,7 @@ import pytest
 from lab.repo import TEMPLATE_ROOT
 from mechanized_agent_dev import boundary, cli, config, init, scaffold
 from mechanized_agent_dev.checks import ledger
+from mechanized_agent_dev.checks.protected import is_protected
 from mechanized_agent_dev.model import ConfigError
 
 BARE = '[project]\nname = "product"\nversion = "0.1.0"\n'
@@ -143,7 +144,14 @@ def test_what_init_places_is_what_this_repository_uses() -> None:
     mad = boundary.table(tool.get("mad")) or {}
     protected = boundary.strings(mad.get("protected"))
     assert protected is not None
-    assert set(protected) == set(loaded.protected) - {config.CONFIG_FILE, "plugin/"}
+    assert set(protected) == set(loaded.protected) - {config.CONFIG_FILE, "plugin/", ".claude-plugin/"}
+
+
+def test_the_files_the_plugin_is_served_from_are_protected() -> None:
+    entries = config.load(TEMPLATE_ROOT).protected
+    assert is_protected(".claude-plugin/marketplace.json", entries)
+    assert is_protected("plugin/hooks/hooks.json", entries)
+    assert not is_protected("src/mechanized_agent_dev/cli.py", entries)
 
 
 def test_the_plugin_named_by_init_is_the_one_this_repository_serves() -> None:
