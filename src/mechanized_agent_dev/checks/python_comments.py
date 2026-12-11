@@ -68,7 +68,7 @@ def problems(path: Path) -> list[tuple[int, str]]:
 
 
 def run(context: Context) -> Result:
-    files = tools.files(context.root, *PATTERNS)
+    files = tools.owned(context, *PATTERNS)
     messages = tuple(f"{name}:{line}: {what}" for name in files for line, what in problems(context.root / name))
     if messages:
         return Result(NAME, False, len(files), (*messages, FIX))

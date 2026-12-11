@@ -5,7 +5,21 @@ from pathlib import Path
 
 import pytest
 
-from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, mutation, population, runner, stop
+from lab import (
+    agent,
+    canary,
+    handoff,
+    hooks,
+    install,
+    languages,
+    ledger,
+    lessons,
+    manual,
+    mutation,
+    population,
+    runner,
+    stop,
+)
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -334,6 +348,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *lessons.SCENARIOS,
         *install.SCENARIOS,
         *mutation.SCENARIOS,
+        *languages.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

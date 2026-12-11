@@ -206,6 +206,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "notes",
         "agent-settings",
         "lessons",
+        "language-scope",
         "ruff-format",
         "ruff",
         "types",

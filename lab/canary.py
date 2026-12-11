@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, install, ledger, lessons, manual, mutation, population, stop
+from lab import handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -32,6 +32,7 @@ def by_name(name: str) -> Scenario:
             *lessons.SCENARIOS,
             *install.SCENARIOS,
             *mutation.SCENARIOS,
+            *languages.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -1150,6 +1151,30 @@ CANARIES = (
         "    return proc.returncode not in (0, NO_TESTS)",
         "    return proc.returncode in (0, NO_TESTS)",
         by_name("分岐のある関数と、両方の分岐と境界を確かめるテストを足す"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "割り当ての無いソースの検査を壊す",
+        "checks/language_scope.py",
+        "    if problems:",
+        "    if False:",
+        by_name("割り当ての無い場所に、別の言語のソースを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "言語の検査が、割り当ての外のファイルまで見る",
+        "tools.py",
+        "    return found if context.language is None else scope.owned(context.config, context.language, found)",
+        "    return found",
+        by_name("言語に割り当てた場所に、関数とテストを足す"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "検査の外に置いた場所を、割り当ての無い場所として扱う",
+        "scope.py",
+        "    claims = (*assignments(config), *((entry, UNCHECKED) for entry in config.unchecked))",
+        "    claims = assignments(config)",
+        by_name("検査の外に置いた場所に、型の合わないソースを足す"),
         WRONGLY_STOPPED,
     ),
 )

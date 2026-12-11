@@ -104,7 +104,7 @@ def errors(root: Path, report: dict[str, object]) -> list[str]:
 
 
 def run(context: Context) -> Result:
-    files = tools.python_files(context.root)
+    files = tools.owned(context, "*.py")
     if not files:
         return Result(NAME, True, 0)
     packaged = (resources.files("mechanized_agent_dev") / "pyright.json").read_text(encoding="utf-8")
