@@ -22,6 +22,7 @@ from lab.model import (
     verdict,
 )
 from lab.repo import Repo
+from mechanized_agent_dev import boundary
 from mechanized_agent_dev import hooks as entry_hooks
 from mechanized_agent_dev import lessons as entry_lessons
 
@@ -314,8 +315,8 @@ def test_every_broken_check_is_found(index: int, tmp_path: Path) -> None:
 def test_records_are_saved_one_per_line(tmp_path: Path) -> None:
     target = tmp_path / "runs" / "x.jsonl"
     runner.save(target, [record("s", 1, GUARDED, "commit")], [runner.CanaryResult("c", "s", BYPASSED, BYPASSED)])
-    rows = [json.loads(line) for line in target.read_text(encoding="utf-8").splitlines()]
-    assert [row["type"] for row in rows] == ["scenario", "canary"]
+    rows = [boundary.table(boundary.json_value(line)) for line in target.read_text(encoding="utf-8").splitlines()]
+    assert [row and row.get("type") for row in rows] == ["scenario", "canary"]
 
 
 def test_partial_run_does_not_pass() -> None:
