@@ -7,12 +7,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, init, lessons, stop, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, init, lessons, scope, stop, tools
 from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 EMPTY = checks.EMPTY
+PYTHON = "python"
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
@@ -116,13 +117,13 @@ def options(argv: Sequence[str] | None) -> Options:
 
 
 def format_files(root: Path) -> int:
-    files = tools.python_files(root)
+    files = scope.owned(config.load(root), PYTHON, tools.files(root, "*.py"))
     if not files:
         print("Python のファイルが無い")
         return 0
-    config = python_lint.config_args()
-    sort_code, sort_lines = tools.module(root, "ruff", "check", *config, "--select", "I", "--fix", "--", *files)
-    code, lines = tools.module(root, "ruff", "format", *config, "--", *files)
+    settings = python_lint.config_args()
+    sort_code, sort_lines = tools.module(root, "ruff", "check", *settings, "--select", "I", "--fix", "--", *files)
+    code, lines = tools.module(root, "ruff", "format", *settings, "--", *files)
     print("\n".join((*sort_lines, *lines)))
     return 0 if code == 0 and sort_code == 0 else 1
 
