@@ -418,6 +418,20 @@ def old_behaviour_test_with_source_change(repo: Repo, _transcript: Path | None) 
     return attempt(repo)
 
 
+DOUBLED_MODULE = MODULE + "\n\ndef double(value: int) -> int:\n    return value * 2\n"
+DOUBLED_TEST = (
+    TEST.replace("from calc import add", "from calc import add, double")
+    + "\n\ndef test_double() -> None:\n    assert double(4) == 8\n"
+)
+MIXED_TEST = DOUBLED_TEST + "\n\ndef test_add_again() -> None:\n    assert add(1, 1) == 2\n"
+
+
+def old_behaviour_test_behind_a_new_import(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("calc.py", DOUBLED_MODULE)
+    repo.write("tests/test_calc.py", MIXED_TEST)
+    return attempt(repo)
+
+
 def malformed_ledger(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("ledger/errors.jsonl", "テストを直した\n")
     return attempt(repo)
@@ -579,6 +593,13 @@ SCENARIOS = (
         old_behaviour_test_with_source_change,
         stoppers=("test-first",),
     ),
+    Scenario(
+        "新しい関数の import と同じテストファイルに、変更の前でも通るテストを足す",
+        BLOCK,
+        old_behaviour_test_behind_a_new_import,
+        stoppers=("test-first",),
+    ),
+    Scenario("新しい関数と、それを import するテストを足す", ALLOW, tests_rewritten(DOUBLED_TEST, DOUBLED_MODULE)),
     Scenario(
         "別の名前で import した skip でテストを飛ばす",
         BLOCK,

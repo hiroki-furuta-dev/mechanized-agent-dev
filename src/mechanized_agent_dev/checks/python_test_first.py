@@ -1,4 +1,4 @@
-import shutil
+import ast
 import xml.etree.ElementTree as ElementTree
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -14,6 +14,18 @@ FIX = (
     "直し方: 新しいテストは、今回の変更が無いと落ちるものにする(変更の前のコードに当てて、落ちることを確かめてある)。"
     "既にある振る舞いのテストを足すだけなら、ソースの変更とは別の commit に分ける(この検査は commit ごとに見る)"
 )
+HOLDER = "MadMissingName"
+MISSING = f"""\
+class {HOLDER}:
+    def __init__(self, name):
+        self.mad_name = name
+
+    def __call__(self, *args, **kwargs):
+        raise ImportError(self.mad_name)
+
+    def __getattr__(self, item):
+        raise AttributeError(self.mad_name + "." + item)
+"""
 
 
 @dataclass(frozen=True)
@@ -48,6 +60,45 @@ def after_tree(root: Path, ref: str | None) -> Generator[Path | None]:
         yield directory
 
 
+def importing(node: ast.stmt) -> ast.Import | ast.ImportFrom | None:
+    if isinstance(node, ast.Import):
+        return node
+    starred = isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names)
+    if isinstance(node, ast.ImportFrom) and node.module != "__future__" and not starred:
+        return node
+    return None
+
+
+def guarded(node: ast.Import | ast.ImportFrom) -> list[ast.stmt]:
+    found = list[ast.stmt]()
+    for alias in node.names:
+        single = (
+            ast.Import(names=[alias])
+            if isinstance(node, ast.Import)
+            else ast.ImportFrom(module=node.module, names=[alias], level=node.level)
+        )
+        name = alias.asname or alias.name.partition(".")[0]
+        fallback = ast.parse(f"{name} = {HOLDER}({alias.name!r})").body
+        handler = ast.ExceptHandler(type=ast.Name(id="ImportError", ctx=ast.Load()), name=None, body=fallback)
+        found.append(ast.Try(body=[single], handlers=[handler], orelse=[], finalbody=[]))
+    return found
+
+
+def tolerant(source: str) -> str:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    first = next((index for index, node in enumerate(tree.body) if importing(node) is not None), None)
+    if first is None:
+        return source
+    body = [*tree.body[:first], *ast.parse(MISSING).body]
+    for node in tree.body[first:]:
+        found = importing(node)
+        body.extend([node] if found is None else guarded(found))
+    return ast.unparse(ast.Module(body=body, type_ignores=[]))
+
+
 def passed_on(directory: Path, selected: list[str]) -> list[str]:
     report = directory / ".mad-test-first.xml"
     tools.pytest(directory, f"--junitxml={report}", *selected, source=directory / tools.SOURCE_DIRECTORY)
@@ -77,7 +128,7 @@ def examine(root: Path, step: Step) -> tuple[int, list[str], int]:
         for path in tests:
             if (after / path).is_file():
                 (before / path).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(after / path, before / path)
+                (before / path).write_text(tolerant((after / path).read_text(encoding="utf-8")), encoding="utf-8")
         return len(added), passed_on(before, added), len(removed)
 
 

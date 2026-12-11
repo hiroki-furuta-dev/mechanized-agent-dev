@@ -824,6 +824,22 @@ CANARIES = (
         WRONGLY_STOPPED,
     ),
     Canary(
+        "変更の前のコードで読み込めないテストファイルを、全部落ちたと数える",
+        "checks/python_test_first.py",
+        '(before / path).write_text(tolerant((after / path).read_text(encoding="utf-8")), encoding="utf-8")',
+        '(before / path).write_text((after / path).read_text(encoding="utf-8"), encoding="utf-8")',
+        by_name("新しい関数の import と同じテストファイルに、変更の前でも通るテストを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "変更の前のコードに無い名前を、呼んでも落ちないものに差し替える",
+        "checks/python_test_first.py",
+        "        raise ImportError(self.mad_name)",
+        "        return 8",
+        by_name("新しい関数と、それを import するテストを足す"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
         "commit 済みの変更を、先に落ちるテストの検査が見ないようにする",
         "checks/python_test_first.py",
         '    if context.before_ref != "HEAD":',
