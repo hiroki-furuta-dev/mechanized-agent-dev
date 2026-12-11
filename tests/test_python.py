@@ -41,7 +41,7 @@ def test_suppression_does_not_silence_the_fast_checks(bare: lab.Repo) -> None:
 
 def test_population_covers_every_python_check() -> None:
     targeted = {case.check for case in population.CASES if case.check is not None}
-    assert targeted == set(checks.LANGUAGE["python"]) - {
+    assert targeted == set(checks.PYTHON.checks()) - {
         "pytest",
         "test-strength",
         "test-first",
@@ -56,7 +56,7 @@ def test_fast_runs_only_the_fast_checks_within_the_budget(bare: lab.Repo) -> Non
     started = child_cpu_seconds()
     code, data = report(bare, "--fast")
     used = child_cpu_seconds() - started
-    assert code == 0 and set(data.checks) == set(checks.FAST)
+    assert code == 0 and set(data.checks) == set(checks.fast_names())
     assert 0 < used < FAST_BUDGET_CPU_SECONDS
 
 

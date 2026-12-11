@@ -7,9 +7,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, init, lessons, scope, stop, tools
+from mechanized_agent_dev import checks, config, gitio, hooks, init, kit, lessons, scope, stop, tools
 from mechanized_agent_dev.checks import ledger, python_lint
-from mechanized_agent_dev.model import Check, ConfigError, Context, Result
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 EMPTY = checks.EMPTY
@@ -37,9 +37,16 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--fast",
         action="store_true",
-        help=f"編集のたびに実行する速い検査({', '.join(sorted(checks.FAST))})だけを実行する。commit の前と CI では使わない",
+        help=f"編集のたびに実行する速い検査({', '.join(sorted(checks.fast_names()))})だけを実行する。commit の前と CI では使わない",
     )
     commands.add_parser("list", help="検査の名前を1行に1つ出す")
+    commands.add_parser(
+        "languages",
+        help="言語ごとに、検査の種類と、それを担う検査の名前を出す",
+        description="登録されている言語ごとに、このリポジトリで割り当てた場所と、検査の種類("
+        + "、".join(kit.KINDS)
+        + ")を担う検査の名前を出す。その言語で作れない検査は「無い」と理由が出る",
+    )
     hook = commands.add_parser(
         "hook",
         help="エージェントの hook から呼ぶ(入力は標準入力の JSON)",
@@ -126,6 +133,17 @@ def format_files(root: Path) -> int:
     code, lines = tools.module(root, "ruff", "format", *settings, "--", *files)
     print("\n".join((*sort_lines, *lines)))
     return 0 if code == 0 and sort_code == 0 else 1
+
+
+def language_table(loaded: Config) -> list[str]:
+    lines: list[str] = []
+    for language, found in checks.KITS.items():
+        places = [entry or "全体" for entry, name in scope.assignments(loaded) if name == language]
+        lines.append(f"{language} 場所: {'、'.join(places) if places else '割り当てなし'}")
+        lines.extend(kit.table(found))
+    if loaded.unchecked:
+        lines.append(f"検査の外に置いた場所: {'、'.join(loaded.unchecked)}")
+    return lines
 
 
 def ledger_entries(root: Path) -> list[ledger.Entry]:
@@ -217,6 +235,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
         loaded = config.load(root)
+        if args.command == "languages":
+            print("\n".join(language_table(loaded)))
+            return 0
         selected = checks.selected(loaded, args.fast, root)
         if args.command == "list":
             print("\n".join(selected))

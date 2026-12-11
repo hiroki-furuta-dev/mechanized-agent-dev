@@ -1177,6 +1177,14 @@ CANARIES = (
         by_name("検査の外に置いた場所に、型の合わないソースを足す"),
         WRONGLY_STOPPED,
     ),
+    Canary(
+        "編集の後の検査が、速い検査を持つ言語のファイルを見分けない",
+        "hooks.py",
+        "    return Path(path).suffix.lower() in checks.fast_suffixes()",
+        "    return False",
+        by_name("hook: 型の誤りを書いた編集の後"),
+        BYPASSED,
+    ),
 )
 
 

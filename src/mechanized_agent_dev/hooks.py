@@ -421,8 +421,12 @@ def protected_changes(call: Call) -> list[str]:
     return sorted(name for name in before.keys() | now.keys() if before.get(name) != now.get(name))
 
 
+def has_fast_checks(path: str) -> bool:
+    return Path(path).suffix.lower() in checks.fast_suffixes()
+
+
 def fingerprint(root: Path) -> str:
-    changed = [name for name in gitio.changed_worktree(root) if name.endswith(".py")]
+    changed = [name for name in gitio.changed_worktree(root) if has_fast_checks(name)]
     stats = [(name, (root / name).stat()) for name in sorted(changed) if (root / name).is_file()]
     return "\n".join(f"{name} {stat.st_mtime_ns} {stat.st_size}" for name, stat in stats)
 
@@ -441,7 +445,7 @@ def changed_since_last_run(root: Path) -> bool:
 def needs_fast_checks(call: Call) -> bool:
     if call.tool in EDIT_TOOLS:
         changed_since_last_run(call.root)
-        return call.file_path is not None and call.file_path.endswith(".py")
+        return call.file_path is not None and has_fast_checks(call.file_path)
     return call.tool == "Bash" and changed_since_last_run(call.root)
 
 
