@@ -243,7 +243,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         before_ref=before_ref,
         after=after,
     )
-    ok, results, notes = run_checks(context, selected)
+    try:
+        ok, results, notes = run_checks(context, selected)
+    except gitio.GitError as error:
+        print(error, file=sys.stderr)
+        return 2
     if ok and args.staged:
         gitio.remember_checked_tree(root)
     if args.as_json:

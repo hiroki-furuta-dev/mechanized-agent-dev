@@ -512,6 +512,22 @@ CANARIES = (
         BYPASSED,
     ),
     Canary(
+        "テストの実行に、hook から来た git の変数を渡す",
+        "tools.py",
+        "    env = {key: value for key, value in env.items() if key not in REPOSITORY_VARIABLES}\n",
+        "",
+        by_name("別の作業場所(worktree)から、git を呼ぶテストのあるリポジトリに commit する"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "テストの実行に、hook から来た git の変数のうち GIT_DIR だけを渡す",
+        "tools.py",
+        '        "GIT_DIR",\n',
+        "",
+        by_name("別の作業場所(worktree)から、git を呼ぶテストのあるリポジトリに commit する"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
         "lint と型の道具の起動が、直下の同じ名前のファイルを読み込むようにする",
         "tools.py",
         '[sys.executable, "-P", "-m", name, *args]',
