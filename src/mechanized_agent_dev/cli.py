@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import checks, config, gitio, hooks, init, kit, lessons, scope, stop, tools
+from mechanized_agent_dev import boundary, checks, config, gitio, hooks, init, kit, lessons, remote, scope, stop, tools
 from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
@@ -72,6 +72,22 @@ def parser() -> argparse.ArgumentParser:
         help="標準入力の失敗の文言に合う教訓を出す",
         description="標準入力から失敗の文言を読み、lessons/ の教訓のうち pattern が合うものを出す。合わなければ何も出さない",
     )
+    distant = commands.add_parser(
+        "remote",
+        help="別の機械で検査を実行し、結果のファイルを書く",
+        description="run: pyproject.toml の [tool.mad.remote.<NAME>] に書いた検査を、この機械で実行する。"
+        "入力の場所(inputs)の中身のハッシュ、合否、件数を結果のファイル(result)に書く。"
+        "commit していない変更があるときは実行しない。書いた結果を commit すると、mad check の remote の検査が、"
+        "結果が合格で、入力が結果を記録したときから変わっていないことを確かめる",
+    )
+    distant.add_argument("action", choices=("run",))
+    distant.add_argument("name", metavar="NAME", help="[tool.mad.remote] に書いた検査の名前")
+    distant.add_argument(
+        "--junit",
+        metavar="FILE",
+        help="検査のコマンドが書く JUnit の XML。指定すると、合格したテストの数を件数にする。NAME より前に書く",
+    )
+    distant.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="実行する検査のコマンド")
     commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
     start = commands.add_parser(
         "init",
@@ -101,6 +117,9 @@ class Options:
     kind: str | None
     what: str | None
     update: bool
+    name: str | None
+    junit: str | None
+    rest: tuple[str, ...]
 
 
 def options(argv: Sequence[str] | None) -> Options:
@@ -109,6 +128,10 @@ def options(argv: Sequence[str] | None) -> Options:
     base: object = space.get("base")
     kind: object = space.get("kind")
     what: object = space.get("what")
+    name: object = space.get("name")
+    junit: object = space.get("junit")
+    listed: object = space.get("rest")
+    rest = boundary.strings(listed) or ()
     return Options(
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
@@ -120,6 +143,9 @@ def options(argv: Sequence[str] | None) -> Options:
         kind=kind if isinstance(kind, str) else None,
         what=what if isinstance(what, str) else None,
         update=space.get("update") is True,
+        name=name if isinstance(name, str) else None,
+        junit=junit if isinstance(junit, str) else None,
+        rest=rest[1:] if rest[:1] == ("--",) else rest,
     )
 
 
@@ -235,6 +261,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
         loaded = config.load(root)
+        if args.command == "remote":
+            declared = {found.name: found for found in loaded.remote}
+            if args.name not in declared:
+                print(
+                    f"[tool.mad.remote] に無い名前: {args.name}。"
+                    f"直し方: {', '.join(sorted(declared)) or '(まだ1つも無い)'} のどれかを渡すか、pyproject.toml に足す",
+                    file=sys.stderr,
+                )
+                return 2
+            code, line = remote.run(root, declared[args.name], args.rest, args.junit)
+            print(line, file=sys.stdout if code == 0 else sys.stderr)
+            return code
         if args.command == "languages":
             print("\n".join(language_table(loaded)))
             return 0

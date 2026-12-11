@@ -152,3 +152,16 @@ def commits_since(repo: Path, base: str) -> tuple[str, ...]:
 
 def changed_between(repo: Path, before: str, after: str) -> tuple[str, ...]:
     return _names(_git(repo, "diff", "--no-renames", "--name-only", "-z", before, after))
+
+
+def head(repo: Path) -> str:
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def index_entries(repo: Path, *paths: str) -> str:
+    return _git(repo, "--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths)
+
+
+def unstaged_in(repo: Path, *paths: str) -> tuple[str, ...]:
+    listed = _git(repo, "--literal-pathspecs", "ls-files", "-z", "-m", "-d", "-o", "--exclude-standard", "--", *paths)
+    return tuple(dict.fromkeys(_names(listed)))
