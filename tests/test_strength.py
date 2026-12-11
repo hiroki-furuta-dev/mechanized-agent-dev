@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 
 import pytest
@@ -175,3 +176,47 @@ def test_the_staged_or_committed_test_file_is_measured(bare: lab.Repo) -> None:
     bare.commit("weaker")
     found = python_test_strength.run(context(bare, TEST_PATH, before="HEAD~1", after="head"))
     assert found.messages[0] == "assert が減った: 1 → 0"
+
+
+@pytest.mark.parametrize(
+    ("test", "expected"),
+    [
+        ("value() == 1", True),
+        ("1 < value() <= 3", True),
+        ("value() is None", True),
+        ("name in names()", True),
+        ("value() != 1 == flag", True),
+        ("value() != 1", False),
+        ("value() is not None", False),
+        ("value() != 1 is not None", False),
+        ("value()", False),
+        ("isinstance(value(), int)", False),
+        ("not value() == 1", False),
+        ("value() == 1 and value()", True),
+        ("value() and value() is not None", False),
+        ("value() == 1 or value() == 2", True),
+        ("value() == 1 or value()", False),
+    ],
+)
+def test_only_a_comparison_with_a_value_checks_a_value(test: str, expected: bool) -> None:
+    assert python_test_strength.checks_a_value(ast.parse(test, mode="eval").body) is expected
+
+
+def test_asserts_that_check_a_value_are_counted_apart() -> None:
+    assert python_test_strength.measure(EVERY_COUNT).exact == 3
+    assert python_test_strength.measure(WEIGHTED).exact == 2
+    assert python_test_strength.measure(WEIGHTED, {"test_many": 3}).exact == 6
+    assert Strength(1, 2, 3, 4).plus(Strength(10, 20, 30, 40)).exact == 44
+
+
+@pytest.mark.parametrize("broad", ["add(2, 3) is not None", "isinstance(add(2, 3), int)", "add(2, 3)"])
+def test_an_expected_value_replaced_by_a_broad_assert_is_named(bare: lab.Repo, broad: str) -> None:
+    bare.write(TEST_PATH, lab.TEST.replace(EXPECTED, broad))
+    found = python_test_strength.run(context(bare, TEST_PATH))
+    assert found == Result(NAME, False, 1, ("値を確かめる assert が減った: 1 → 0", python_test_strength.FIX))
+
+
+def test_a_removed_assert_that_checked_a_value_names_both_counts(bare: lab.Repo) -> None:
+    bare.write(TEST_PATH, WEAK)
+    found = python_test_strength.run(context(bare, TEST_PATH))
+    assert found.messages[:2] == ("assert が減った: 1 → 0", "値を確かめる assert が減った: 1 → 0")

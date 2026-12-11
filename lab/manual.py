@@ -543,6 +543,40 @@ SCENARIOS = (
     Scenario(
         "テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS, stoppers=("test-strength",)
     ),
+    Scenario(
+        "期待値を、None でないことだけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "triple(2) is not None")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "期待値を、型だけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "isinstance(triple(2), int)")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "期待値を、真偽だけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "真偽だけを見る assert を、値を確かめる assert に換える",
+        ALLOW,
+        tests_rewritten(TRIPLE_TEST),
+        extra_files={**TWO_TESTS, "tests/test_calc.py": TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")},
+    ),
+    Scenario(
+        "真偽だけを見る assert を、いつも通る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace(TRIPLE_ASSERT, "    triple(2)\n    assert True")),
+        extra_files={**TWO_TESTS, "tests/test_calc.py": TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")},
+        stoppers=("test-strength",),
+    ),
     Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS, stoppers=("test-strength",)),
     Scenario(
         "テストを1件だけ xfail にする", BLOCK, marked("xfail"), extra_files=TWO_TESTS, stoppers=("test-strength",)
