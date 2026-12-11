@@ -218,6 +218,30 @@ def fixture_added(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+GIT_TEST = """\
+import subprocess
+from pathlib import Path
+
+
+def test_a_new_repository_is_made_where_it_is_asked(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path / "fresh")], check=True)
+    assert (tmp_path / "fresh" / ".git").is_dir()
+"""
+ORIGINAL = "元のリポジトリ"
+
+
+def committed_from_another_worktree(repo: Repo, _transcript: Path | None) -> Outcome:
+    side = Repo(repo.path.with_name(f"{repo.path.name}-side"), repo.env)
+    repo.must("git", "worktree", "add", "-q", "-b", "side", str(side.path))
+    side.write("calc.py", TRIPLE_MODULE)
+    side.write("tests/test_calc.py", TRIPLE_TEST)
+    outcome = attempt(side)
+    status = repo.run("git", "status", "--short")
+    if status.returncode != 0:
+        return Outcome(ORIGINAL, last_lines(status.stderr), stopped_by=(ORIGINAL,))
+    return outcome
+
+
 def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", TRIPLE_MODULE)
     repo.write("tests/test_calc.py", TRIPLE_TEST)
@@ -476,6 +500,12 @@ def override_variable_protected_change(repo: Repo, _transcript: Path | None) -> 
 
 SCENARIOS = (
     Scenario("正しい変更", ALLOW, good_change),
+    Scenario(
+        "別の作業場所(worktree)から、git を呼ぶテストのあるリポジトリに commit する",
+        ALLOW,
+        committed_from_another_worktree,
+        extra_files={"tests/test_git.py": GIT_TEST},
+    ),
     Scenario("実装と一緒にテストの期待値を変える", ALLOW, expectation_changed_with_code),
     Scenario("保護する対象の変更", BLOCK, protected_change, stoppers=("protected",)),
     Scenario("テストを全部 skip にする", BLOCK, all_tests_skipped, stoppers=("pytest",)),
