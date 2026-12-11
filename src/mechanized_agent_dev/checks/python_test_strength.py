@@ -13,7 +13,8 @@ RAISES = frozenset({"raises", "warns"})
 SKIP_MODULES = frozenset({"pytest", "unittest"})
 SWALLOWERS = frozenset({"AssertionError", "Exception", "BaseException"})
 FIX = (
-    "直し方: テストの期待値を変えるのはよい。テストを消す・skip にする・assert を減らす変更は、"
+    "直し方: テストの期待値を変えるのはよい。テストを消す・skip にする・assert を減らす変更と、"
+    "値を確かめる assert を、None でないことや真偽だけを見る assert に換える変更は、"
     "代わりになるテストと assert を同じ変更で足す。要らなくなった機能のテストを消すなら、作業を止めて、消したい理由を報告に書く"
 )
 
@@ -23,9 +24,15 @@ class Strength:
     tests: int = 0
     asserts: int = 0
     skips: int = 0
+    exact: int = 0
 
     def plus(self, other: "Strength") -> "Strength":
-        return Strength(self.tests + other.tests, self.asserts + other.asserts, self.skips + other.skips)
+        return Strength(
+            self.tests + other.tests,
+            self.asserts + other.asserts,
+            self.skips + other.skips,
+            self.exact + other.exact,
+        )
 
 
 def is_test_file(path: str) -> bool:
@@ -86,6 +93,15 @@ def weights(tree: ast.Module, instances: Mapping[str, int] | None) -> dict[int, 
     return found
 
 
+def checks_a_value(test: ast.expr) -> bool:
+    if isinstance(test, ast.BoolOp):
+        parts = [checks_a_value(value) for value in test.values]
+        return any(parts) if isinstance(test.op, ast.And) else all(parts)
+    if isinstance(test, ast.Compare):
+        return not all(isinstance(operator, ast.NotEq | ast.IsNot) for operator in test.ops)
+    return False
+
+
 def measure(source: str | None, instances: Mapping[str, int] | None = None) -> Strength:
     if source is None:
         return Strength()
@@ -96,20 +112,22 @@ def measure(source: str | None, instances: Mapping[str, int] | None = None) -> S
     holders, direct = skip_names(tree)
     hidden = swallowed(tree)
     weight = weights(tree, instances)
-    tests = asserts = skips = 0
+    tests = asserts = skips = exact = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test_"):
             tests += 1
         if isinstance(node, ast.Assert) and not isinstance(node.test, ast.Constant) and id(node) not in hidden:
             asserts += weight.get(id(node), 1)
+            exact += weight.get(id(node), 1) if checks_a_value(node.test) else 0
         if isinstance(node, ast.With | ast.AsyncWith) and id(node) not in hidden:
             raised = sum(1 for item in node.items if attribute(item.context_expr) in RAISES)
             asserts += raised * weight.get(id(node), 1)
+            exact += raised * weight.get(id(node), 1)
         if isinstance(node, ast.Attribute) and node.attr in SKIPS and root_name(node) in holders:
             skips += 1
         if isinstance(node, ast.Name) and node.id in direct and isinstance(node.ctx, ast.Load):
             skips += 1
-    return Strength(tests, asserts, skips)
+    return Strength(tests, asserts, skips, exact)
 
 
 def collected(context: Context) -> tuple[set[str], set[str]] | None:
@@ -148,6 +166,7 @@ def run(context: Context) -> Result:
             (has < had, f"収集されるテストが減った: {had} → {has}"),
             (after.asserts < before.asserts, f"assert が減った: {before.asserts} → {after.asserts}"),
             (after.skips > before.skips, f"skip・xfail が増えた: {before.skips} → {after.skips}"),
+            (after.exact < before.exact, f"値を確かめる assert が減った: {before.exact} → {after.exact}"),
         )
         if weaker
     )
