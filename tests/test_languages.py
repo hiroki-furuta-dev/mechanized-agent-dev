@@ -5,7 +5,7 @@ import pytest
 from lab import languages, manual, runner
 from lab import repo as lab
 from lab.model import GUARDED, PASSED, Setup
-from mechanized_agent_dev import checks, cli, config, scope, tools
+from mechanized_agent_dev import checks, cli, config, kit, scope, tools
 from mechanized_agent_dev.checks import language_scope
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
@@ -44,8 +44,8 @@ def seen(monkeypatch: pytest.MonkeyPatch) -> list[Context]:
         found.append(given)
         return Result(STUB_CHECK, True, len(tools.owned(given, "*.stub")))
 
-    monkeypatch.setitem(checks.LANGUAGE, STUB, {STUB_CHECK: stub})
-    monkeypatch.setitem(language_scope.OWNED, STUB, frozenset({".stub"}))
+    slots = (kit.has("tests", STUB_CHECK, stub), *(kit.lacks(kind, "試験用") for kind in kit.KINDS if kind != "tests"))
+    monkeypatch.setitem(checks.KITS, STUB, kit.Kit(STUB, frozenset({".stub"}), slots))
     return found
 
 
@@ -147,12 +147,12 @@ def test_no_language_selects_only_the_common_checks() -> None:
 
 def test_each_language_in_the_table_adds_its_checks_once(seen: list[Context]) -> None:
     names = list(checks.selected(BY_PLACE))
-    assert names == [*checks.COMMON, *checks.LANGUAGE["python"], STUB_CHECK]
+    assert names == [*checks.COMMON, *checks.PYTHON.checks(), STUB_CHECK]
     assert seen == []
 
 
 def test_the_fast_checks_keep_only_the_fast_names(seen: list[Context]) -> None:
-    assert set(checks.selected(BY_PLACE, fast=True)) == set(checks.FAST)
+    assert set(checks.selected(BY_PLACE, fast=True)) == set(checks.fast_names())
     assert seen == []
 
 
@@ -196,7 +196,7 @@ def test_a_check_called_without_a_language_sees_every_file(bare: lab.Repo) -> No
 
 def test_scope_check_counts_nothing_without_a_language(bare: lab.Repo) -> None:
     bare.write("build.sh", "echo\n")
-    found = language_scope.run(context(bare.path, Config(None, ())))
+    found = checks.scope_check(context(bare.path, Config(None, ())))
     assert (found.ok, found.count, found.messages) == (True, 0, ())
 
 
@@ -213,7 +213,7 @@ def test_scope_check_passes_on_owned_sources_and_reports_the_unchecked_places(
     bare.write("engines/Glue.cs", "x\n")
     bare.write("engines/glue.PY", "x\n")
     bare.write("docs/readme.md", "x\n")
-    found = language_scope.run(context(bare.path, settings))
+    found = checks.scope_check(context(bare.path, settings))
     assert (found.ok, found.count) == (True, 5)
     assert found.messages == (
         "検査の外に置いた場所: engines/(2件のソース)",
@@ -229,7 +229,7 @@ def test_scope_check_stops_sources_that_no_check_sees(bare: lab.Repo, seen: list
     bare.write("native/tool.py", "x\n")
     bare.write("tests/data.stub", "x\n")
     bare.write("ledger/examples/sample.py", "x\n")
-    found = language_scope.run(context(bare.path, settings))
+    found = checks.scope_check(context(bare.path, settings))
     assert (found.ok, found.count) == (False, 6)
     assert [message.split(":")[0] for message in found.messages[:-1]] == [
         "native/tool.py",
@@ -244,8 +244,8 @@ def test_scope_check_stops_sources_that_no_check_sees(bare: lab.Repo, seen: list
 
 
 def test_a_source_is_known_by_its_suffix_in_any_case() -> None:
-    assert language_scope.is_source("a/b.CPP") and language_scope.is_source("a.pyi")
-    assert not language_scope.is_source("a/b.json") and not language_scope.is_source("Makefile")
+    assert language_scope.is_source("a/b.CPP", {}) and language_scope.is_source("a.pyi", checks.suffixes())
+    assert not language_scope.is_source("a/b.json", checks.suffixes()) and not language_scope.is_source("a.pyi", {})
 
 
 def test_format_leaves_files_outside_the_language_alone(bare: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
