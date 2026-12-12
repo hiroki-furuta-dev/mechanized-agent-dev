@@ -17,6 +17,7 @@ from lab import (
     manual,
     mutation,
     population,
+    remote,
     runner,
     stop,
 )
@@ -349,6 +350,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *install.SCENARIOS,
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
+        *remote.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []
