@@ -33,5 +33,6 @@ protected = [
     ".github/",
     "AGENTS.md",
     "plugin/",
+    ".claude-plugin/",
     ".claude/",
 ]
