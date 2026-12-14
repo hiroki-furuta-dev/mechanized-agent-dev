@@ -17,6 +17,7 @@ from lab import (
     manual,
     mutation,
     population,
+    remote,
     runner,
     stop,
 )
@@ -63,6 +64,7 @@ def main() -> int:
         *install.SCENARIOS,
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
+        *remote.SCENARIOS,
         *agent.scenarios(),
     )
     chosen = [

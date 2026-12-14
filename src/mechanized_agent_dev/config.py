@@ -1,11 +1,12 @@
+import re
 import tomllib
 from pathlib import Path
 
 from mechanized_agent_dev import boundary, scope
-from mechanized_agent_dev.model import Config, ConfigError
+from mechanized_agent_dev.model import Config, ConfigError, Remote
 
 CONFIG_FILE = "pyproject.toml"
-KEYS = frozenset({"language", "languages", "unchecked", "protected", "reviewer", "handoff_tokens"})
+KEYS = frozenset({"language", "languages", "unchecked", "remote", "protected", "reviewer", "handoff_tokens"})
 EXAMPLE = '例: [tool.mad] の下に language = "python" と protected = ["uv.lock"]'
 LANGUAGES_EXAMPLE = '例: languages = { "core/" = "python", "tools/build.py" = "python" } と unchecked = ["engines/"]'
 
@@ -39,6 +40,52 @@ def places(
             "直し方: 1つの場所は、言語に割り当てるか、検査の外に置くかの片方だけに1回書く"
         )
     return tuple((entry, str(name)) for entry, name in table.items()), outside
+
+
+REMOTE_KEYS = frozenset({"inputs", "result"})
+REMOTE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+REMOTE_EXAMPLE = '例: [tool.mad.remote.engine] の下に inputs = ["engines/"] と result = "results/engine.json"'
+
+
+def remote_check(name: str, raw: object) -> Remote:
+    table = boundary.table(raw)
+    where = f"[tool.mad.remote.{name}]"
+    if not REMOTE_NAME.fullmatch(name):
+        raise ConfigError(
+            f"{where} の名前の書き方が違う。直し方: 英小文字と数字をハイフンでつないで書く。{REMOTE_EXAMPLE}"
+        )
+    if table is None or frozenset(table) != REMOTE_KEYS:
+        raise ConfigError(f"{where} の形が違う。直し方: inputs と result の2つだけを書く。{REMOTE_EXAMPLE}")
+    inputs, result = boundary.strings(table.get("inputs")), table.get("result")
+    if not inputs or len(set(inputs)) != len(inputs):
+        raise ConfigError(
+            f"{where} の inputs の形が違う。直し方: 中身が変わったら結果を古いと見なす場所を、重ならない文字列の配列で1つ以上書く。{REMOTE_EXAMPLE}"
+        )
+    if not isinstance(result, str) or result.endswith("/"):
+        raise ConfigError(f"{where} の result の形が違う。直し方: 結果のファイルのパスを文字列で書く。{REMOTE_EXAMPLE}")
+    for entry in (*inputs, result):
+        problem = scope.entry_problem(entry)
+        if problem is not None:
+            raise ConfigError(f"{where} の{problem}")
+    if any(scope.covers(entry, result) for entry in inputs):
+        raise ConfigError(
+            f"{where} の result が inputs の中にある: {result}。"
+            "直し方: 結果のファイルは inputs の外に置く(中に置くと、結果を入れるたびに入力が変わり、結果が古くなる)"
+        )
+    return Remote(name, inputs, result)
+
+
+def remotes(raw: object) -> tuple[Remote, ...]:
+    table = boundary.table({} if raw is None else raw)
+    if table is None:
+        raise ConfigError(f"[tool.mad] の remote の形が違う。直し方: 検査の名前ごとの表で書く。{REMOTE_EXAMPLE}")
+    found = tuple(remote_check(name, item) for name, item in table.items())
+    results = [remote.result for remote in found]
+    if len(set(results)) != len(results):
+        raise ConfigError(
+            "[tool.mad.remote] の中で、同じ result が2回使われている。直し方: 検査ごとに別の結果のファイルを書く"
+        )
+    return found
 
 
 def load(root: Path) -> Config:
@@ -84,4 +131,5 @@ def load(root: Path) -> Config:
         handoff_tokens=handoff,
         languages=languages,
         unchecked=unchecked,
+        remote=remotes(table.get("remote")),
     )
