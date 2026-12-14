@@ -11,7 +11,8 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mechanized_agent_dev import gitio
+from mechanized_agent_dev import gitio, scope
+from mechanized_agent_dev.model import Context
 
 HEAD = 40
 EXAMPLES = "ledger/examples/"
@@ -61,8 +62,9 @@ def files(root: Path, *patterns: str) -> tuple[str, ...]:
     )
 
 
-def python_files(root: Path) -> tuple[str, ...]:
-    return files(root, "*.py")
+def owned(context: Context, *patterns: str) -> tuple[str, ...]:
+    found = files(context.root, *patterns)
+    return found if context.language is None else scope.owned(context.config, context.language, found)
 
 
 def output(root: Path, name: str, *args: str) -> tuple[int, str]:

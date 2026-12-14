@@ -5,7 +5,21 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, mutation, population, runner, stop
+from lab import (
+    agent,
+    canary,
+    handoff,
+    hooks,
+    install,
+    languages,
+    ledger,
+    lessons,
+    manual,
+    mutation,
+    population,
+    runner,
+    stop,
+)
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
@@ -48,6 +62,7 @@ def main() -> int:
         *lessons.SCENARIOS,
         *install.SCENARIOS,
         *mutation.SCENARIOS,
+        *languages.SCENARIOS,
         *agent.scenarios(),
     )
     chosen = [

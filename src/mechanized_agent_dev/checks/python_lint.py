@@ -29,7 +29,7 @@ def judge(name: str, fix: str, wanted: int, code: int, counted: int | None, text
 
 
 def run_format(context: Context) -> Result:
-    files = tools.python_files(context.root)
+    files = tools.owned(context, "*.py")
     if not files:
         return Result(FORMAT_NAME, True, 0)
     code, text = tools.output(context.root, "ruff", "format", "--check", *config_args(), "--", *files)
@@ -38,7 +38,7 @@ def run_format(context: Context) -> Result:
 
 
 def run_lint(context: Context) -> Result:
-    files = tools.python_files(context.root)
+    files = tools.owned(context, "*.py")
     if not files:
         return Result(LINT_NAME, True, 0)
     code, text = tools.output(
