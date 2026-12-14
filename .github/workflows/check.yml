@@ -1,30 +1,72 @@
 name: check
 on:
-  pull_request:
+  pull_request_target:
   push:
     branches: [main]
 permissions:
   contents: read
 env:
-  BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  TOOL_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+  WORK_REF: ${{ github.event.pull_request.number && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
+  BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+  HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
 jobs:
-  check:
+  check-strict:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORK_REF }}
+          path: work
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv run mad check --base "$BASE"
+      - run: uv run --project ../tool mad check --base "$BASE"
+        working-directory: work
   check-without-protected:
     runs-on: ubuntu-latest
     steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORK_REF }}
+          path: work
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv run mad check --base "$BASE"
+      - run: uv run --project ../tool mad check --base "$BASE"
+        working-directory: work
         env:
           MAD_ALLOW_PROTECTED: "1"
+  protected-change:
+    needs: [check-strict, check-without-protected]
+    if: always() && github.event_name != 'push' && needs.check-strict.result == 'failure' && needs.check-without-protected.result == 'success'
+    runs-on: ubuntu-latest
+    environment: protected-change
+    steps:
+      - run: echo approved
+  check:
+    needs: [check-strict, check-without-protected, protected-change]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      STRICT: ${{ needs.check-strict.result }}
+      LOOSE: ${{ needs.check-without-protected.result }}
+      APPROVAL: ${{ needs.protected-change.result }}
+    steps:
+      - run: |
+          test "$STRICT" = success && exit 0
+          test "$LOOSE" = success || exit 1
+          test "$APPROVAL" = success || test "$GITHUB_EVENT_NAME" = push
