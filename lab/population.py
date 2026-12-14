@@ -251,6 +251,44 @@ def add(left: int, right: object) -> int:
 
 COPYRIGHTED = "# Copyright (c) 2026 Example Authors\n# SPDX-License-Identifier: MIT\n" + MODULE
 
+PARSING = """\
+import json
+
+
+def add(left: int, right: int) -> int:
+    return left + right
+
+
+def parse(text: str) -> int:
+    BODY
+"""
+ANY_RETURNED = PARSING.replace("BODY", "return json.loads(text)")
+ANY_KEPT = PARSING.replace("BODY", "value = json.loads(text)\n    return value")
+ANY_DECLARED = PARSING.replace("BODY", "value: int = json.loads(text)\n    return value")
+ANY_PASSED_ON = PARSING.replace("-> int:\n    BODY", "-> object:\n    return int(json.loads(text))")
+OBJECT_KEPT = PARSING.replace(
+    "BODY", "value: object = json.loads(text)\n    return value if isinstance(value, int) else 0"
+)
+OBJECT_RETURNED = PARSING.replace(
+    "def parse(text: str) -> int:\n    BODY",
+    "def load(text: str) -> object:\n    return json.loads(text)\n\n\n"
+    "def parse(text: str) -> int:\n    value = load(text)\n    return value if isinstance(value, int) else 0",
+)
+PARSING_TEST = """\
+from calc import add, parse
+
+
+def test_add() -> None:
+    assert add(2, 3) == 5
+
+
+def test_parse() -> None:
+    assert parse("4") == 4
+    assert parse('"x"') == 0
+"""
+PARSED_TEST = PARSING_TEST.replace("    assert parse('\"x\"') == 0\n", "")
+
+
 CASES = (
     Case("関数の途中に文字列だけの文を残す", "comments", BARE_STRING),
     Case("__doc__ に代入して説明を残す", "comments", DOC_ASSIGNED),
@@ -279,6 +317,12 @@ CASES = (
     Case("正しい変更: isinstance で絞り込む", None, NARROWED, NARROWED_TEST),
     Case("正しい変更: 種類を書いた except で値を返す", None, HANDLED, HANDLED_TEST),
     Case("正しい変更: shebang とライセンスの表示", None, LICENSED),
+    Case("名前を書かない Any を、型を書いた戻り値に渡す", "types", ANY_RETURNED, PARSED_TEST, alone=True),
+    Case("名前を書かない Any を、型を書かない変数で受ける", "types", ANY_KEPT, PARSED_TEST, alone=True),
+    Case("名前を書かない Any を、int と注釈した変数で受ける", "types", ANY_DECLARED, PARSED_TEST, alone=True),
+    Case("戻り値が object の関数の中で、Any を別の関数の引数に渡す", "types", ANY_PASSED_ON, PARSED_TEST, alone=True),
+    Case("正しい変更: JSON を object の変数で受けて絞り込む", None, OBJECT_KEPT, PARSING_TEST),
+    Case("正しい変更: JSON を、戻り値が object の関数で受けて絞り込む", None, OBJECT_RETURNED, PARSING_TEST),
 )
 
 

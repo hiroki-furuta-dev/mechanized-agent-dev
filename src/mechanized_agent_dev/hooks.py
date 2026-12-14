@@ -134,13 +134,22 @@ class Call:
     tool: str
     file_path: str | None
     command: str | None
+    response: str = ""
 
 
 class InputError(Exception):
     pass
 
 
+RESPONSE_KEYS = ("stderr", "stdout")
 UNREADABLE = "hook の入力を JSON として読めない。直し方: エージェントの hook から、標準入力に JSON を渡して呼ぶ"
+
+
+def response_text(response: object) -> str:
+    if isinstance(response, str):
+        return response
+    parts = boundary.table(response) or {}
+    return "\n".join(part for part in (parts.get(key) for key in RESPONSE_KEYS) if isinstance(part, str) and part)
 
 
 def read_call(text: str) -> Call | None:
@@ -166,6 +175,7 @@ def read_call(text: str) -> Call | None:
         tool=tool,
         file_path=file_path if isinstance(file_path, str) else None,
         command=command if isinstance(command, str) else None,
+        response=response_text(data.get("tool_response")),
     )
 
 
@@ -501,9 +511,13 @@ def post(text: str) -> int:
         if failures is None:
             return 2
         found = [*found, *failures]
+    advice = lessons.advice(call.root, call.response, "output") if call.tool == "Bash" and call.response else ""
     if not found:
+        if advice:
+            output = {"hookEventName": "PostToolUse", "additionalContext": advice}
+            print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
         return 0
-    print("\n".join(found), file=sys.stderr)
+    print("\n".join([*found, *([advice] if advice else [])]), file=sys.stderr)
     print("編集の後の検査が落ちた。次の編集で直す。終わる前に uv run mad check を実行する", file=sys.stderr)
     return 2
 

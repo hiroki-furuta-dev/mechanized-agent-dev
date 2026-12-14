@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 
 from mechanized_agent_dev import gitio, project, tools
 from mechanized_agent_dev.checks.python_test_strength import is_test_file
+from mechanized_agent_dev.checks.python_tests import DURATION
 from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
 from mechanized_agent_dev.checks.python_tests import spent as test_spent
 from mechanized_agent_dev.model import Context, Result
@@ -21,10 +22,14 @@ LIMIT = 10
 SHORTEST = 60.0
 SLOWEST = 900.0
 NO_TESTS = 5
+TAIL = 15
+TIMED_OUT = "テストが時間の上限までに終わらなかった"
 KILLED = "killed"
 ALIVE = "alive"
 UNKNOWN = "unknown"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
+SUMMARY = "short test summary info"
+OUTCOME = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", re.MULTILINE)
 SKIPPED_NAMES = frozenset({"conftest.py"})
 COMPARISONS: dict[type[ast.cmpop], tuple[type[ast.cmpop], str]] = {
     ast.Eq: (ast.NotEq, "== を != に変えた"),
@@ -50,9 +55,11 @@ FIX = (
     "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない)"
 )
 UNSOUND = (
-    "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない。"
+    "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない"
+    "(上は、変える前のコードでの実行の出力の終わり)。"
     "直し方: pytest の検査が落ちているなら、先にそれを直す。"
-    "pytest の検査が通っているなら、テストが git の管理の外のファイル(.gitignore で外したファイル、.git)に頼らないようにする"
+    "pytest の検査が通っているなら、テストが、実行する場所で変わるもの"
+    "(git の管理の外のファイル、.git、環境変数、道具の警告の文)に頼らないようにする"
 )
 
 
@@ -160,8 +167,8 @@ def changed_lines(root: Path, before: str, after: str | None, path: str) -> froz
     text = gitio.line_diff(root, before, after, path)
     return frozenset(
         line
-        for start, count in HUNK.findall(text)
-        for line in range(int(start), int(start) + (int(count) if count else 1))
+        for hunk in HUNK.finditer(text)
+        for line in range(int(hunk.group(1)), int(hunk.group(1)) + int(hunk.group(2) or 1))
     )
 
 
@@ -197,12 +204,18 @@ def related(directory: Path, tests: list[str], path: str) -> list[str]:
     return [name for name in tests if word.search((directory / name).read_text(encoding="utf-8"))] if stem else []
 
 
-def fails(directory: Path, timeout: float, *selected: str) -> bool:
+def failed_tests(output: str) -> tuple[str, ...]:
+    _, found, summary = output.rpartition(SUMMARY)
+    return tuple(dict.fromkeys(OUTCOME.findall(summary))) if found else ()
+
+
+def test_run(directory: Path, timeout: float, *selected: str) -> tuple[bool, tuple[str, ...], tuple[str, ...]]:
     try:
         proc = tools.pytest(directory, "-x", *selected, source=directory / tools.SOURCE_DIRECTORY, timeout=timeout)
     except subprocess.TimeoutExpired:
-        return True
-    return proc.returncode not in (0, NO_TESTS)
+        return True, (TIMED_OUT,), ()
+    lines = tuple(DURATION.sub("", line) for line in (proc.stdout + proc.stderr).strip().splitlines()[-TAIL:])
+    return proc.returncode not in (0, NO_TESTS), lines, failed_tests(proc.stdout)
 
 
 @dataclass
@@ -210,27 +223,41 @@ class Trial:
     directory: Path
     timeout: float
     unchanged: dict[tuple[str, ...], bool] = field(default_factory=dict[tuple[str, ...], bool])
+    trouble: tuple[str, ...] = ()
 
     def passes_unchanged(self, selected: tuple[str, ...]) -> bool:
         if selected not in self.unchanged:
-            self.unchanged[selected] = not fails(self.directory, self.timeout, *selected)
+            failed, lines, _ = test_run(self.directory, self.timeout, *selected)
+            self.unchanged[selected] = not failed
+            if failed:
+                self.trouble = lines
         return self.unchanged[selected]
 
-    def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> bool:
+    def fails_with(self, mutant: Mutant, selected: tuple[str, ...]) -> tuple[str, ...] | None:
         target = self.directory / mutant.path
         original = target.read_text(encoding="utf-8")
         target.write_text(mutant.source, encoding="utf-8")
         try:
-            return fails(self.directory, self.timeout, *selected)
+            failed, _, tests = test_run(self.directory, self.timeout, *selected)
         finally:
             target.write_text(original, encoding="utf-8")
+        return tests if failed else None
+
+    def caught(self, mutant: Mutant, selected: tuple[str, ...]) -> bool | None:
+        tests = self.fails_with(mutant, selected)
+        if tests is None:
+            return None
+        if tests and self.passes_unchanged(tests):
+            return True
+        return self.passes_unchanged(selected)
 
     def verdict(self, mutant: Mutant, near: tuple[str, ...]) -> str:
-        if near and self.fails_with(mutant, near) and self.passes_unchanged(near):
+        if near and self.caught(mutant, near):
             return KILLED
-        if not self.fails_with(mutant, ()):
+        caught = self.caught(mutant, ())
+        if caught is None:
             return ALIVE
-        return KILLED if self.passes_unchanged(()) else UNKNOWN
+        return KILLED if caught else UNKNOWN
 
 
 def survivors(
@@ -316,7 +343,7 @@ def run(context: Context) -> Result:
             cheapest_first(picked, nearby, test_spent), budget(test_seconds), verdict, time.monotonic
         )
     if alive is None:
-        return Result(NAME, False, tried, (UNSOUND,))
+        return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
     if not alive:
         return Result(NAME, True, tried)
     messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)

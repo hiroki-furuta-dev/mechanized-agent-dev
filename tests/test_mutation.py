@@ -194,6 +194,7 @@ class FakePytest:
     watched: Path | None = None
     calls: list[tuple[Path, tuple[str, ...], Path | None, float | None]] = field(default_factory=list)
     seen: list[str] = field(default_factory=list)
+    output: str = ""
 
     def __call__(
         self, root: Path, *args: str, source: Path | None = None, timeout: float | None = None
@@ -204,7 +205,7 @@ class FakePytest:
         code = self.codes.pop(0)
         if code is None:
             raise subprocess.TimeoutExpired("pytest", 1.0)
-        return subprocess.CompletedProcess([], code, "", "")
+        return subprocess.CompletedProcess([], code, self.output, "")
 
 
 def test_a_failing_or_stuck_run_kills_and_an_empty_or_passing_run_does_not(
@@ -213,7 +214,7 @@ def test_a_failing_or_stuck_run_kills_and_an_empty_or_passing_run_does_not(
     for code, expected in ((0, False), (5, False), (1, True), (2, True), (None, True)):
         fake = FakePytest([code])
         monkeypatch.setattr(tools, "pytest", fake)
-        assert python_mutation.fails(tmp_path, 7.0, "tests/test_a.py") is expected
+        assert python_mutation.test_run(tmp_path, 7.0, "tests/test_a.py")[0] is expected
         assert fake.calls == [(tmp_path, ("-x", "tests/test_a.py"), tmp_path / "src", 7.0)]
 
 
@@ -269,9 +270,99 @@ def test_near_tests_that_fail_unchanged_do_not_count_as_catching(
 
 def test_a_suite_that_fails_unchanged_cannot_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     judge, fake = trial(tmp_path, monkeypatch, [1, 1])
+    fake.output = "\n".join(f"line {number}" for number in range(20)) + "\nFAILED tests/test_a.py::test_x in 0.52s\n"
     assert judge.verdict(MUTANT, ()) == python_mutation.UNKNOWN
     assert fake.seen == ["changed\n", "original\n"]
+    assert judge.trouble == (*(f"line {number}" for number in range(6, 20)), "FAILED tests/test_a.py::test_x")
     assert (tmp_path / "calc.py").read_text(encoding="utf-8") == "original\n"
+
+
+def test_a_run_that_does_not_end_unchanged_is_reported_as_such(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    judge, _ = trial(tmp_path, monkeypatch, [1, None])
+    assert judge.verdict(MUTANT, ()) == python_mutation.UNKNOWN
+    assert judge.trouble == (python_mutation.TIMED_OUT,)
+    passing, _ = trial(tmp_path, monkeypatch, [1, 0])
+    assert passing.verdict(MUTANT, ()) == python_mutation.KILLED and passing.trouble == ()
+
+
+CAUGHT = "tests/test_calc.py::test_add"
+REPORT = (
+    "FAILED tests/test_other.py::test_printed - a line a test printed\n"
+    "=========================== short test summary info ============================\n"
+    f"FAILED {CAUGHT} - assert 5 == 6\n"
+    "ERROR tests/test_broken.py\n"
+    f"FAILED {CAUGHT} - assert 5 == 6\n"
+    "1 failed, 1 error in 0.01s\n"
+)
+ALONE = ("-x", CAUGHT)
+
+
+def test_the_tests_that_failed_are_read_from_the_summary_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert python_mutation.failed_tests(REPORT) == (CAUGHT, "tests/test_broken.py")
+    assert python_mutation.failed_tests(f"FAILED {CAUGHT} - assert 5 == 6\n") == ()
+    assert python_mutation.failed_tests("") == ()
+    fake = FakePytest([1], output=REPORT)
+    monkeypatch.setattr(tools, "pytest", fake)
+    assert python_mutation.test_run(tmp_path, 7.0)[2] == (CAUGHT, "tests/test_broken.py")
+
+
+def reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, codes: list[int | None]) -> tuple[Trial, FakePytest]:
+    judge, fake = trial(tmp_path, monkeypatch, codes)
+    fake.output = f"{python_mutation.SUMMARY}\nFAILED {CAUGHT} - assert 5 == 6\n"
+    return judge, fake
+
+
+def test_a_catch_is_confirmed_with_the_failed_test_alone_on_the_unchanged_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge, fake = reported(tmp_path, monkeypatch, [1, 0, 1])
+    assert judge.verdict(MUTANT, NEAR) == python_mutation.KILLED
+    assert [call[1] for call in fake.calls] == [("-x", *NEAR), ALONE]
+    assert fake.seen == ["changed\n", "original\n"]
+    assert judge.verdict(MUTANT, NEAR) == python_mutation.KILLED
+    assert [call[1] for call in fake.calls] == [("-x", *NEAR), ALONE, ("-x", *NEAR)]
+    whole, suite = reported(tmp_path, monkeypatch, [0, 1, 0])
+    assert whole.verdict(MUTANT, NEAR) == python_mutation.KILLED
+    assert [call[1] for call in suite.calls] == [("-x", *NEAR), ("-x",), ALONE]
+
+
+def test_a_failed_test_that_fails_alone_unchanged_is_checked_again_with_the_whole_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge, fake = reported(tmp_path, monkeypatch, [1, 1, 0])
+    assert judge.verdict(MUTANT, NEAR) == python_mutation.KILLED
+    assert [call[1] for call in fake.calls] == [("-x", *NEAR), ALONE, ("-x", *NEAR)]
+    assert fake.seen == ["changed\n", "original\n", "original\n"]
+    unsound, suite = reported(tmp_path, monkeypatch, [1, 1, 1])
+    assert unsound.verdict(MUTANT, ()) == python_mutation.UNKNOWN
+    assert [call[1] for call in suite.calls] == [("-x",), ALONE, ("-x",)]
+    alive, _ = reported(tmp_path, monkeypatch, [0])
+    assert alive.verdict(MUTANT, ()) == python_mutation.ALIVE
+
+
+REAL_PYTEST = tools.pytest
+
+
+@dataclass
+class Recorded:
+    calls: list[tuple[str, ...]] = field(default_factory=list)
+
+    def __call__(
+        self, root: Path, *args: str, source: Path | None = None, timeout: float | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(args)
+        return REAL_PYTEST(root, *args, source=source, timeout=timeout)
+
+
+def test_the_real_test_runner_names_the_failed_test_and_only_that_test_runs_unchanged(
+    bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("tests/test_calc.py", manual.TRIPLE_TEST)
+    recorded = Recorded()
+    monkeypatch.setattr(tools, "pytest", recorded)
+    assert python_mutation.run(context(bare, "calc.py", "tests/test_calc.py")) == Result("mutation", True, 3)
+    assert recorded.calls == [("-x",), ("-x", "tests/test_calc.py::test_triple"), ("-x",), ("-x",)]
 
 
 @dataclass
@@ -345,7 +436,7 @@ def test_a_stuck_test_run_is_stopped_at_the_time_limit(bare: lab.Repo) -> None:
     with pytest.raises(subprocess.TimeoutExpired):
         tools.pytest(bare.path, timeout=1.0)
     assert time.monotonic() - started < 15.0
-    assert python_mutation.fails(bare.path, 1.0) is True
+    assert python_mutation.test_run(bare.path, 1.0) == (True, (python_mutation.TIMED_OUT,), ())
 
 
 def test_near_tests_are_skipped_when_they_are_the_whole_suite(tmp_path: Path) -> None:
@@ -394,7 +485,8 @@ def test_tests_that_fail_before_any_change_are_reported_as_unable_to_judge(bare:
     bare.write("calc.py", manual.TRIPLE_MODULE)
     bare.write("tests/test_calc.py", manual.TRIPLE_TEST.replace("triple(2) == 6", "triple(2) == 7"))
     result = python_mutation.run(context(bare, "calc.py", "tests/test_calc.py"))
-    assert (result.ok, result.count, result.messages) == (False, 1, (python_mutation.UNSOUND,))
+    assert (result.ok, result.count, result.messages[-1]) == (False, 1, python_mutation.UNSOUND)
+    assert any("test_triple" in line for line in result.messages[:-1]) and len(result.messages) <= 16
     assert "pytest の検査" in python_mutation.UNSOUND and "直し方" in python_mutation.UNSOUND
 
 

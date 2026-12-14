@@ -1,8 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 
-from mechanized_agent_dev import project
+from mechanized_agent_dev import project, scope
 from mechanized_agent_dev.checks import (
     agent_settings,
+    language_scope,
     ledger,
     lesson_format,
     notes,
@@ -16,7 +18,7 @@ from mechanized_agent_dev.checks import (
     python_tests,
     python_types,
 )
-from mechanized_agent_dev.model import Check, Config, ConfigError
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 COMMON: dict[str, Check] = {
     protected.NAME: protected.run,
@@ -24,6 +26,7 @@ COMMON: dict[str, Check] = {
     notes.NAME: notes.run,
     agent_settings.NAME: agent_settings.run,
     lesson_format.NAME: lesson_format.run,
+    language_scope.NAME: language_scope.run,
 }
 
 LANGUAGE: dict[str, dict[str, Check]] = {
@@ -57,16 +60,23 @@ def with_project(chosen: dict[str, Check], root: Path) -> dict[str, Check]:
     return {**chosen, **{name: project.check(name, script) for name, script in found.items()}}
 
 
+def scoped(language: str, run: Check) -> Check:
+    def inner(context: Context) -> Result:
+        changed = scope.owned(context.config, language, context.changed)
+        return run(replace(context, language=language, changed=changed))
+
+    return inner
+
+
 def selected(config: Config, fast: bool = False, root: Path | None = None) -> dict[str, Check]:
-    if config.language is None:
-        chosen = dict(COMMON)
-    elif config.language not in LANGUAGE:
-        raise ConfigError(
-            f"[tool.mad] の language が知らない値: {config.language}。"
-            f"直し方: {', '.join(sorted(LANGUAGE))} のどれかを書くか、language の行を消す"
-        )
-    else:
-        chosen = {**COMMON, **LANGUAGE[config.language]}
+    chosen = dict(COMMON)
+    for language in scope.languages(config):
+        if language not in LANGUAGE:
+            raise ConfigError(
+                f"[tool.mad] の language か languages に知らない言語がある: {language}。"
+                f"直し方: {', '.join(sorted(LANGUAGE))} のどれかを書くか、その行を消す"
+            )
+        chosen.update({name: scoped(language, run) for name, run in LANGUAGE[language].items()})
     if fast:
         return {name: run for name, run in chosen.items() if name in FAST}
     return chosen if root is None else with_project(chosen, root)

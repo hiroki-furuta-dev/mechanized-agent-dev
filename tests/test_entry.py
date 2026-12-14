@@ -1,9 +1,10 @@
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
 from lab import repo as lab
-from mechanized_agent_dev import boundary, cli, tools
+from mechanized_agent_dev import boundary, cli, lessons, stop, tools
 from mechanized_agent_dev.model import Config, Context
 
 SKIPPED = """\
@@ -205,6 +206,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "notes",
         "agent-settings",
         "lessons",
+        "language-scope",
         "ruff-format",
         "ruff",
         "types",
@@ -269,6 +271,17 @@ def test_lessons_command_prints_only_the_matching_lesson(bare: lab.Repo) -> None
     assert '"lessons": ["b"]' in (bare.path / ".git" / "mad-lessons-shown.jsonl").read_text(encoding="utf-8")
 
 
+def test_a_long_text_is_matched_at_its_start_and_its_end_only(bare: lab.Repo) -> None:
+    limit = lessons.TEXT_LIMIT
+    assert lessons.windows("a" * limit) == ("a" * limit,)
+    assert lessons.windows("a" * limit + "b") == ("a" * limit, "a" * (limit - 1) + "b")
+    bare.write("lessons/a.md", "pattern: ERR_ALPHA_FAILED\n\nA の回復の手順\n")
+    filler = "x" * (limit + 1)
+    assert [found.name for found in lessons.match(bare.path, f"ERR_ALPHA_FAILED {filler}")] == ["a"]
+    assert [found.name for found in lessons.match(bare.path, f"{filler} ERR_ALPHA_FAILED")] == ["a"]
+    assert lessons.match(bare.path, f"{filler} ERR_ALPHA_FAILED {filler}") == []
+
+
 def test_tool_that_cannot_start_reports_what_the_interpreter_said(bare: lab.Repo) -> None:
     code, lines = tools.module(bare.path, "no_such_module_for_this_test")
     assert code != 0 and any("No module named" in line for line in lines)
@@ -287,3 +300,10 @@ def test_ledger_add_shows_the_recorded_kinds_and_asks_to_reuse_a_name(bare: lab.
 def test_instruction_file_keeps_to_four_lines_and_leaves_the_naming_rule_to_the_command() -> None:
     lines = (lab.TEMPLATE_ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 4 and "mad ledger add" in lines[3] and "ledger list" not in lines[3]
+
+
+def test_the_ledger_is_handed_to_the_reviewer_only_when_it_changed(tmp_path: Path) -> None:
+    (tmp_path / "ledger").mkdir()
+    (tmp_path / "ledger" / "errors.jsonl").write_text("記録した1行\n", encoding="utf-8")
+    assert stop.ledger_part(tmp_path, ("calc.py",)) == ""
+    assert stop.ledger_part(tmp_path, ("calc.py", "ledger/errors.jsonl")) == f"\n{stop.LEDGER_HEADING}\n\n記録した1行\n"

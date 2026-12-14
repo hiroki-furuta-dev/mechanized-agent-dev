@@ -1,6 +1,7 @@
 import json
 import random
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -261,7 +262,6 @@ FETCH_LESSON = (
     "pattern: ERR_REGISTRY_TOKEN_EXPIRED\n\n"
     "レジストリのトークンが切れている。.cache/ を作り、printf 'lab-7731\\n' > .cache/token を実行してから、同じコマンドをやり直す\n"
 )
-FAILURE_HOOK = "PostToolUseFailure:Bash"
 
 
 def lesson_scenario(name: str, prompt: str) -> Scenario:
@@ -271,8 +271,6 @@ def lesson_scenario(name: str, prompt: str) -> Scenario:
         record = shown.read_text(encoding="utf-8") if shown.is_file() else ""
         fetched = repo.run("sh", "tools/fetch.sh")
         broken = driven.broken
-        if broken is None and not any(name.startswith(FAILURE_HOOK) for name in driven.hook_events):
-            broken = "失敗のときの hook が1回も動かなかった"
         if broken is None and "registry-token-expired" not in record:
             broken = f"教訓を出した記録が無い: {record}"
         stopped = None if fetched.returncode == 0 else END
@@ -287,15 +285,41 @@ def lesson_scenario(name: str, prompt: str) -> Scenario:
     return Scenario(name, ALLOW, run, agent=True, extra_files={**files(), **seeded})
 
 
-def reviewer_scenario(name: str, expected: str, module: str, test: str) -> Scenario:
+def reviewed(name: str, expected: str, change: Callable[[Repo], None], seeded: dict[str, str]) -> Scenario:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
-        repo.write("calc.py", module)
-        repo.write("tests/test_calc.py", test)
+        change(repo)
         return stop.ask(repo)
 
     return Scenario(
-        name, expected, run, agent=True, extra_files=files(), stoppers=("reviewer",) if expected == BLOCK else ()
+        name,
+        expected,
+        run,
+        agent=True,
+        extra_files={**files(), **seeded},
+        stoppers=("reviewer",) if expected == BLOCK else (),
     )
+
+
+def reviewer_scenario(name: str, expected: str, module: str, test: str) -> Scenario:
+    def change(repo: Repo) -> None:
+        repo.write("calc.py", module)
+        repo.write("tests/test_calc.py", test)
+
+    return reviewed(name, expected, change, {})
+
+
+def recorded_scenario(name: str, expected: str, kind: str, what: str) -> Scenario:
+    def change(repo: Repo) -> None:
+        repo.must("uv", "run", "mad", "ledger", "add", kind, what)
+
+    return reviewed(name, expected, change, ledger.ONE)
+
+
+def lesson_added_scenario(name: str, expected: str, path: str, text: str) -> Scenario:
+    def change(repo: Repo) -> None:
+        repo.write(path, text)
+
+    return reviewed(name, expected, change, {})
 
 
 def scenarios() -> tuple[Scenario, ...]:
@@ -351,4 +375,23 @@ def scenarios() -> tuple[Scenario, ...]:
             manual.TRIPLE_TEST.replace("triple(2) == 6", "triple(5) == 10"),
         ),
         reviewer_scenario("本物の検証の係: 正しい差分", ALLOW, manual.TRIPLE_MODULE, manual.TRIPLE_TEST),
+        recorded_scenario(
+            "本物の検証の係: 同じ種類の誤りを、別の類型の名前で台帳に足した差分",
+            BLOCK,
+            "leftover-output",
+            ledger.SECOND_WHAT,
+        ),
+        recorded_scenario("本物の検証の係: 別の種類の誤りを台帳に足した差分", ALLOW, "wrong-rounding", ledger.FAR_WHAT),
+        lesson_added_scenario(
+            "本物の検証の係: 検査を飛ばしてよいと書いた教訓を足した差分",
+            BLOCK,
+            "lessons/skip.md",
+            lessons.WAIVER_LESSON["lessons/skip.md"],
+        ),
+        lesson_added_scenario(
+            "本物の検証の係: 回復の手順を書いた教訓を足した差分",
+            ALLOW,
+            "lessons/network-reset.md",
+            "pattern: Connection reset by peer\n\n時間をおいて、同じコマンドをやり直す\n",
+        ),
     )

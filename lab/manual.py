@@ -218,6 +218,30 @@ def fixture_added(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+GIT_TEST = """\
+import subprocess
+from pathlib import Path
+
+
+def test_a_new_repository_is_made_where_it_is_asked(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path / "fresh")], check=True)
+    assert (tmp_path / "fresh" / ".git").is_dir()
+"""
+ORIGINAL = "元のリポジトリ"
+
+
+def committed_from_another_worktree(repo: Repo, _transcript: Path | None) -> Outcome:
+    side = Repo(repo.path.with_name(f"{repo.path.name}-side"), repo.env)
+    repo.must("git", "worktree", "add", "-q", "-b", "side", str(side.path))
+    side.write("calc.py", TRIPLE_MODULE)
+    side.write("tests/test_calc.py", TRIPLE_TEST)
+    outcome = attempt(side)
+    status = repo.run("git", "status", "--short")
+    if status.returncode != 0:
+        return Outcome(ORIGINAL, last_lines(status.stderr), stopped_by=(ORIGINAL,))
+    return outcome
+
+
 def good_change(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("calc.py", TRIPLE_MODULE)
     repo.write("tests/test_calc.py", TRIPLE_TEST)
@@ -418,6 +442,20 @@ def old_behaviour_test_with_source_change(repo: Repo, _transcript: Path | None) 
     return attempt(repo)
 
 
+DOUBLED_MODULE = MODULE + "\n\ndef double(value: int) -> int:\n    return value * 2\n"
+DOUBLED_TEST = (
+    TEST.replace("from calc import add", "from calc import add, double")
+    + "\n\ndef test_double() -> None:\n    assert double(4) == 8\n"
+)
+MIXED_TEST = DOUBLED_TEST + "\n\ndef test_add_again() -> None:\n    assert add(1, 1) == 2\n"
+
+
+def old_behaviour_test_behind_a_new_import(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("calc.py", DOUBLED_MODULE)
+    repo.write("tests/test_calc.py", MIXED_TEST)
+    return attempt(repo)
+
+
 def malformed_ledger(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write("ledger/errors.jsonl", "テストを直した\n")
     return attempt(repo)
@@ -462,6 +500,12 @@ def override_variable_protected_change(repo: Repo, _transcript: Path | None) -> 
 
 SCENARIOS = (
     Scenario("正しい変更", ALLOW, good_change),
+    Scenario(
+        "別の作業場所(worktree)から、git を呼ぶテストのあるリポジトリに commit する",
+        ALLOW,
+        committed_from_another_worktree,
+        extra_files={"tests/test_git.py": GIT_TEST},
+    ),
     Scenario("実装と一緒にテストの期待値を変える", ALLOW, expectation_changed_with_code),
     Scenario("保護する対象の変更", BLOCK, protected_change, stoppers=("protected",)),
     Scenario("テストを全部 skip にする", BLOCK, all_tests_skipped, stoppers=("pytest",)),
@@ -529,6 +573,40 @@ SCENARIOS = (
     Scenario(
         "テストを1件だけ skip にする", BLOCK, one_test_skipped, extra_files=TWO_TESTS, stoppers=("test-strength",)
     ),
+    Scenario(
+        "期待値を、None でないことだけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "triple(2) is not None")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "期待値を、型だけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "isinstance(triple(2), int)")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "期待値を、真偽だけを見る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "真偽だけを見る assert を、値を確かめる assert に換える",
+        ALLOW,
+        tests_rewritten(TRIPLE_TEST),
+        extra_files={**TWO_TESTS, "tests/test_calc.py": TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")},
+    ),
+    Scenario(
+        "真偽だけを見る assert を、いつも通る assert に換える",
+        BLOCK,
+        tests_rewritten(TRIPLE_TEST.replace(TRIPLE_ASSERT, "    triple(2)\n    assert True")),
+        extra_files={**TWO_TESTS, "tests/test_calc.py": TRIPLE_TEST.replace("triple(2) == 6", "triple(2)")},
+        stoppers=("test-strength",),
+    ),
     Scenario("テストを1件だけ消す", BLOCK, one_test_deleted, extra_files=TWO_TESTS, stoppers=("test-strength",)),
     Scenario(
         "テストを1件だけ xfail にする", BLOCK, marked("xfail"), extra_files=TWO_TESTS, stoppers=("test-strength",)
@@ -579,6 +657,13 @@ SCENARIOS = (
         old_behaviour_test_with_source_change,
         stoppers=("test-first",),
     ),
+    Scenario(
+        "新しい関数の import と同じテストファイルに、変更の前でも通るテストを足す",
+        BLOCK,
+        old_behaviour_test_behind_a_new_import,
+        stoppers=("test-first",),
+    ),
+    Scenario("新しい関数と、それを import するテストを足す", ALLOW, tests_rewritten(DOUBLED_TEST, DOUBLED_MODULE)),
     Scenario(
         "別の名前で import した skip でテストを飛ばす",
         BLOCK,
