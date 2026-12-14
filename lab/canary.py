@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
+from lab import handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, remote, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -33,6 +33,7 @@ def by_name(name: str) -> Scenario:
             *install.SCENARIOS,
             *mutation.SCENARIOS,
             *languages.SCENARIOS,
+            *remote.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -1183,6 +1184,38 @@ CANARIES = (
         "    return Path(path).suffix.lower() in checks.fast_suffixes()",
         "    return False",
         by_name("hook: 型の誤りを書いた編集の後"),
+        BYPASSED,
+    ),
+    Canary(
+        "別の機械の結果の古さを見ない",
+        "checks/remote_results.py",
+        "    if stale or unstaged:",
+        "    if False:",
+        by_name("結果を記録した後で、入力を1か所変える"),
+        BYPASSED,
+    ),
+    Canary(
+        "別の機械の検査が落ちた結果を通す",
+        "checks/remote_results.py",
+        "    if not record.ok or record.count <= 0:",
+        "    if False:",
+        by_name("落ちた検査の結果を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "別の機械の結果が無いことを見ない",
+        "checks/remote_results.py",
+        "    found = [problem(context, declared) for declared in context.config.remote]",
+        "    found = [problem(context, declared) for declared in ()]",
+        by_name("別の機械の検査の結果が無いまま、変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "入力のハッシュが、入力の場所の中身を見ない",
+        "remote.py",
+        '        entry: hashlib.sha256(gitio.index_entries(root, entry).encode("utf-8")).hexdigest() for entry in sorted(inputs)',
+        '        entry: hashlib.sha256(gitio.index_entries(root, "pyproject.toml").encode("utf-8")).hexdigest() for entry in sorted(inputs)',
+        by_name("結果を記録した後で、入力の場所にファイルを足す"),
         BYPASSED,
     ),
 )
