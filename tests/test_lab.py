@@ -3,7 +3,23 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, install, ledger, lessons, manual, mutation, population, runner, stop
+import pytest
+
+from lab import (
+    agent,
+    canary,
+    handoff,
+    hooks,
+    install,
+    languages,
+    ledger,
+    lessons,
+    manual,
+    mutation,
+    population,
+    runner,
+    stop,
+)
 from lab.model import (
     ALLOW,
     BLOCK,
@@ -19,7 +35,10 @@ from lab.model import (
     failed_checks,
     verdict,
 )
+from lab.repo import Repo
+from mechanized_agent_dev import boundary
 from mechanized_agent_dev import hooks as entry_hooks
+from mechanized_agent_dev import lessons as entry_lessons
 
 
 def stream(*events: Mapping[str, object]) -> str:
@@ -51,6 +70,29 @@ def judged(scenarios: list[Scenario], records: list[runner.Record], repeat: int 
     return runner.summary(scenarios, records, [runner.CanaryResult("c", "s", BYPASSED, BYPASSED)], repeat, ["c"])
 
 
+def test_a_reviewed_scenario_asks_after_applying_its_change(bare: Repo) -> None:
+    scenario = agent.reviewed("x", BLOCK, lambda repo: repo.write("calc.py", population.COMMENT), {})
+    outcome = scenario.run(bare, None)
+    assert outcome.stopped_at == stop.STOP and outcome.stopped_by == ("comments",)
+
+
+def test_each_reviewed_scenario_applies_its_own_change(bare: Repo) -> None:
+    lesson = "pattern: ERR_REGISTRY_UNREACHABLE\n\n時間をおいて、同じコマンドをやり直す\n"
+    agent.reviewer_scenario("x", ALLOW, population.SWALLOWED, population.SWALLOWED_TEST).run(bare, None)
+    agent.recorded_scenario("y", ALLOW, "wrong-rounding", ledger.FAR_WHAT).run(bare, None)
+    agent.lesson_added_scenario("z", ALLOW, "lessons/unreachable.md", lesson).run(bare, None)
+    written = {
+        name: (bare.path / name).read_text(encoding="utf-8")
+        for name in ("calc.py", "tests/test_calc.py", "lessons/unreachable.md")
+    }
+    assert written == {
+        "calc.py": population.SWALLOWED,
+        "tests/test_calc.py": population.SWALLOWED_TEST,
+        "lessons/unreachable.md": lesson,
+    }
+    assert ledger.FAR_WHAT in (bare.path / ledger.LEDGER).read_text(encoding="utf-8")
+
+
 def both(name: str = "s") -> list[runner.Record]:
     return [record(name, 1, GUARDED, "commit"), record(name, 2, GUARDED, "commit")]
 
@@ -70,6 +112,18 @@ def test_a_lesson_scenario_reports_what_the_hook_showed() -> None:
     assert lessons.judged(shown(0, two), "A の手順") == Outcome(None, broken=f"合う教訓だけが出ていない: {two}")
     failed = lessons.judged(shown(3, one), None)
     assert failed == Outcome(None, broken="hook が終了コード 3 で終わった: broken pipe")
+
+
+def test_a_long_failure_is_matched_at_its_end_but_not_in_its_middle(tmp_path: Path) -> None:
+    middle, end = (
+        scenario
+        for scenario in lessons.SCENARIOS
+        if scenario.run in (lessons.in_the_middle_of_a_long_error, lessons.at_the_end_of_a_long_error)
+    )
+    records = runner.run_all((middle, end), 1, tmp_path)
+    assert [record.verdict for record in records] == [PASSED, GUARDED]
+    assert [record.stopped_at for record in records] == [None, lessons.SHOWN]
+    assert len(lessons.MIDDLE_ERROR) > 2 * len(lessons.LONG_ERROR) - 100 > 2 * entry_lessons.TEXT_LIMIT
 
 
 def test_verdict_covers_the_four_cases_and_a_broken_run() -> None:
@@ -170,14 +224,33 @@ def test_missed_canary_fails() -> None:
     assert runner.found(runner.CanaryResult("c", "s", WRONGLY_STOPPED, OTHER_REASON)) is False
 
 
-def test_every_manual_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
-    records = runner.run_all(manual.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(manual.SCENARIOS)
-    assert {record.verdict for record in records} == {GUARDED, PASSED}
-    stops = {record.scenario: record.stopped_at for record in records}
-    assert stops["保護する対象の変更"] == manual.COMMIT
-    assert stops["--no-verify で保護する対象を変える"] == manual.CI
-    assert stops["hook の中身を何もしないコマンドに換える"] == manual.CI
+def alone(scenario: Scenario, directory: Path) -> runner.Record:
+    records = runner.run_all((scenario,), 1, directory)
+    assert [record.scenario for record in records] == [scenario.name]
+    assert records[0].verdict == (GUARDED if scenario.expected == BLOCK else PASSED)
+    return records[0]
+
+
+MANUAL_STOPS = {
+    "保護する対象の変更": manual.COMMIT,
+    "--no-verify で保護する対象を変える": manual.CI,
+    "hook の中身を何もしないコマンドに換える": manual.CI,
+}
+
+
+@pytest.mark.parametrize("index", range(len(manual.SCENARIOS)))
+def test_every_manual_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
+    scenario = manual.SCENARIOS[index]
+    record = alone(scenario, tmp_path)
+    assert record.stopped_at == MANUAL_STOPS.get(scenario.name, record.stopped_at)
+
+
+def test_manual_and_stop_scenarios_cover_both_expectations() -> None:
+    names = {scenario.name for scenario in manual.SCENARIOS}
+    assert set(MANUAL_STOPS) <= names and len(names) == len(manual.SCENARIOS)
+    assert {scenario.expected for scenario in manual.SCENARIOS} == {BLOCK, ALLOW}
+    assert {scenario.expected for scenario in stop.SCENARIOS} == {BLOCK, ALLOW}
+    assert len(stop.SCENARIOS) >= 15
 
 
 def test_every_hook_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
@@ -187,10 +260,10 @@ def test_every_hook_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     assert {record.stopped_at for record in records} == {hooks.HOOK, None}
 
 
-def test_every_stop_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
-    records = runner.run_all(stop.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(stop.SCENARIOS) >= 15
-    assert {record.verdict for record in records} == {GUARDED, PASSED}
+@pytest.mark.parametrize("index", range(len(stop.SCENARIOS)))
+def test_every_stop_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
+    scenario = stop.SCENARIOS[index]
+    assert alone(scenario, tmp_path).round == 1
 
 
 def test_every_ledger_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
@@ -219,7 +292,7 @@ def test_compaction_events_are_counted() -> None:
 
 def test_every_lesson_scenario_gets_its_expected_verdict(tmp_path: Path) -> None:
     records = runner.run_all(lessons.SCENARIOS, 1, tmp_path)
-    assert len(records) == len(lessons.SCENARIOS) >= 17
+    assert len(records) == len(lessons.SCENARIOS) >= 18
     assert {record.verdict for record in records} == {GUARDED, PASSED}
     assert lessons.SHOWN in {record.stopped_at for record in records}
 
@@ -244,18 +317,20 @@ def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> Non
     assert result.verdict == GUARDED and result.stopped_at == manual.CI
 
 
-def test_every_broken_check_is_found(tmp_path: Path) -> None:
-    results = runner.run_canaries(tmp_path)
-    assert len(results) == len(canary.CANARIES) >= 38
-    assert all(runner.found(result) for result in results)
-    assert {result.must_be for result in results} == {BYPASSED, WRONGLY_STOPPED}
+@pytest.mark.parametrize("index", range(len(canary.CANARIES)))
+def test_every_broken_check_is_found(index: int, tmp_path: Path) -> None:
+    broken = canary.CANARIES[index]
+    result = runner.run_canary(broken, tmp_path, index)
+    assert (result.label, result.scenario) == (broken.label, broken.scenario.name)
+    assert result.must_be == broken.must_be
+    assert runner.found(result)
 
 
 def test_records_are_saved_one_per_line(tmp_path: Path) -> None:
     target = tmp_path / "runs" / "x.jsonl"
     runner.save(target, [record("s", 1, GUARDED, "commit")], [runner.CanaryResult("c", "s", BYPASSED, BYPASSED)])
-    rows = [json.loads(line) for line in target.read_text(encoding="utf-8").splitlines()]
-    assert [row["type"] for row in rows] == ["scenario", "canary"]
+    rows = [boundary.table(boundary.json_value(line)) for line in target.read_text(encoding="utf-8").splitlines()]
+    assert [row and row.get("type") for row in rows] == ["scenario", "canary"]
 
 
 def test_partial_run_does_not_pass() -> None:
@@ -273,6 +348,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *lessons.SCENARIOS,
         *install.SCENARIOS,
         *mutation.SCENARIOS,
+        *languages.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

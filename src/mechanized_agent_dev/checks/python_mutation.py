@@ -167,8 +167,8 @@ def changed_lines(root: Path, before: str, after: str | None, path: str) -> froz
     text = gitio.line_diff(root, before, after, path)
     return frozenset(
         line
-        for start, count in HUNK.findall(text)
-        for line in range(int(start), int(start) + (int(count) if count else 1))
+        for hunk in HUNK.finditer(text)
+        for line in range(int(hunk.group(1)), int(hunk.group(1)) + int(hunk.group(2) or 1))
     )
 
 

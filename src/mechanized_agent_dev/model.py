@@ -13,6 +13,8 @@ class Config:
     protected: tuple[str, ...]
     reviewer: bool = True
     handoff_tokens: int = 400000
+    languages: tuple[tuple[str, str], ...] = ()
+    unchecked: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,7 @@ class Context:
     check_names: frozenset[str]
     before_ref: str = "HEAD"
     after: str = "worktree"
+    language: str | None = None
 
 
 @dataclass(frozen=True)
