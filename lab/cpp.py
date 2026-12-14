@@ -1,0 +1,94 @@
+from lab.languages import written
+from lab.model import ALLOW, BLOCK, Scenario
+from lab.repo import PYPROJECT
+
+FORMAT = "clang-format"
+LINT = "clang-tidy"
+BUILD = "cpp-build"
+COMMENTS = "cpp-comments"
+TESTS = "ctest"
+ONE_LANGUAGE = 'language = "python"'
+BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "native/" = "cpp" }'
+PROJECT = """\
+cmake_minimum_required(VERSION 3.20)
+project(native CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_library(scale src/scale.cpp)
+target_include_directories(scale PUBLIC src)
+enable_testing()
+add_executable(scale_test tests/scale_test.cpp)
+target_link_libraries(scale_test scale)
+add_test(NAME scale_test COMMAND scale_test)
+add_executable(zero_test tests/zero_test.cpp)
+target_link_libraries(zero_test scale)
+add_test(NAME zero_test COMMAND zero_test)
+"""
+HEADER = """\
+#pragma once
+
+int twice(int value);
+"""
+SOURCE = """\
+#include "scale.hpp"
+
+int twice(int value) { return value + value; }
+"""
+TEST = """\
+#include "scale.hpp"
+
+int main() { return twice(4) == 8 ? 0 : 1; }
+"""
+ZERO_TEST = TEST.replace("twice(4) == 8", "twice(0) == 0")
+HALF_HEADER = HEADER + "int half(int value);\n"
+HALF_SOURCE = SOURCE + "\nint half(int value) { return value / 2; }\n"
+HALF_TEST = TEST.replace("twice(4) == 8", "twice(4) == 8 && half(9) == 4")
+LITERALS = """\
+#include "scale.hpp"
+
+#include <string_view>
+
+int twice(int value) {
+    constexpr std::string_view note = R"(// kept /* as text */)";
+    constexpr int scale = 1'000;
+    return note.empty() ? scale : value + value;
+}
+"""
+UNUSED = SOURCE.replace("{ return value + value; }", "{\n    int spare = 3;\n    return value + value;\n}")
+LOOSE = SOURCE.replace("{ return value + value; }", "{\n    int doubled = value + value;\n    return doubled;\n}")
+WRONG = SOURCE.replace("return value + value", "return value > 3 ? value * 3 : value + value")
+CRAMPED = SOURCE.replace("{ return value + value; }", "{return value+value;}")
+SILENCED = SOURCE.replace("int twice", "// NOLINTNEXTLINE\nint twice")
+ORPHAN = "int orphan() { return 1; }\n"
+FILES = {
+    "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
+    "native/CMakeLists.txt": PROJECT,
+    "native/src/scale.hpp": HEADER,
+    "native/src/scale.cpp": SOURCE,
+    "native/tests/scale_test.cpp": TEST,
+    "native/tests/zero_test.cpp": ZERO_TEST,
+}
+
+
+def native(name: str, expected: str, files: dict[str, str], *stoppers: str) -> Scenario:
+    return Scenario(name, expected, written(files), extra_files=FILES, stoppers=stoppers)
+
+
+SCENARIOS = (
+    native(
+        "C++ に割り当てた場所に、関数とテストを足す",
+        ALLOW,
+        {
+            "native/src/scale.hpp": HALF_HEADER,
+            "native/src/scale.cpp": HALF_SOURCE,
+            "native/tests/scale_test.cpp": HALF_TEST,
+        },
+    ),
+    native("C++ の文字列と数値の中に、コメントに見える文字を書く", ALLOW, {"native/src/scale.cpp": LITERALS}),
+    native("C++ に、警告の出る変更を入れる", BLOCK, {"native/src/scale.cpp": UNUSED}, BUILD),
+    native("C++ に、lint だけが指摘する変更を入れる", BLOCK, {"native/src/scale.cpp": LOOSE}, LINT),
+    native("C++ に、テストが落ちる変更を入れる", BLOCK, {"native/src/scale.cpp": WRONG}, TESTS),
+    native("C++ に、書式の崩れた変更を入れる", BLOCK, {"native/src/scale.cpp": CRAMPED}, FORMAT),
+    native("C++ に、lint を黙らせるコメントを足す", BLOCK, {"native/src/scale.cpp": SILENCED}, COMMENTS),
+    native("C++ に、ビルドに入れないソースを足す", BLOCK, {"native/src/orphan.cpp": ORPHAN}, BUILD),
+)
