@@ -1,24 +1,47 @@
 import io
+import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 
-from mechanized_agent_dev import gitio
+from mechanized_agent_dev import gitio, scope
+from mechanized_agent_dev.model import Context
 
 HEAD = 40
 EXAMPLES = "ledger/examples/"
 PYTEST_CONFIG = "pyproject.toml"
 PYTEST_VARIABLES = "PYTEST_"
+REPOSITORY_VARIABLES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
 SOURCE_DIRECTORY = "src"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NODE = re.compile(r"^(\S+?::\S.*)$", re.MULTILINE)
 COLLECTED_CODES = (0, 5)
+GRACE = 30
 
 
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
@@ -29,13 +52,19 @@ def files(root: Path, *patterns: str) -> tuple[str, ...]:
         text=True,
         check=False,
     )
+    if proc.returncode != 0:
+        raise gitio.GitError(
+            f"git ls-files が失敗した: {proc.stderr.strip()}。"
+            "直し方: 上の git の文を読み、リポジトリの状態を直してから、もう一度実行する"
+        )
     return tuple(
         name for name in proc.stdout.split("\0") if name and not name.startswith(EXAMPLES) and (root / name).is_file()
     )
 
 
-def python_files(root: Path) -> tuple[str, ...]:
-    return files(root, "*.py")
+def owned(context: Context, *patterns: str) -> tuple[str, ...]:
+    found = files(context.root, *patterns)
+    return found if context.language is None else scope.owned(context.config, context.language, found)
 
 
 def output(root: Path, name: str, *args: str) -> tuple[int, str]:
@@ -56,8 +85,22 @@ def module(root: Path, name: str, *args: str) -> tuple[int, tuple[str, ...]]:
     return code, head(text.strip().splitlines())
 
 
-def pytest(root: Path, *args: str, source: Path | None = None) -> subprocess.CompletedProcess[str]:
+def deadline(timeout: float | None) -> Callable[[], None] | None:
+    if timeout is None:
+        return None
+
+    def arm() -> None:
+        signal.alarm(math.ceil(timeout) + GRACE)
+
+    return arm
+
+
+def pytest(
+    root: Path, *args: str, source: Path | None = None, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith(PYTEST_VARIABLES)}
+    env = {key: value for key, value in env.items() if key not in REPOSITORY_VARIABLES}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     if source is not None and source.is_dir():
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(source), env.get("PYTHONPATH"))))
     return subprocess.run(
@@ -67,6 +110,8 @@ def pytest(root: Path, *args: str, source: Path | None = None) -> subprocess.Com
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
+        preexec_fn=deadline(timeout),
     )
 
 

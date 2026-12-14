@@ -1,0 +1,14 @@
+{
+  "name": "mechanized-agent-dev",
+  "description": "Hooks that keep an agent inside the checks of mechanized-agent-dev",
+  "owner": {
+    "name": "mechanized-agent-dev"
+  },
+  "plugins": [
+    {
+      "name": "mechanized-agent-dev",
+      "source": "./plugin",
+      "description": "Rejects edits and commands that bypass the checks, and runs the fast checks after each edit"
+    }
+  ]
+}

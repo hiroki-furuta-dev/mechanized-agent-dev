@@ -2,12 +2,36 @@ import argparse
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
-from lab import agent, canary, handoff, hooks, ledger, lessons, manual, population, runner, stop
+from lab import (
+    agent,
+    canary,
+    handoff,
+    hooks,
+    install,
+    languages,
+    ledger,
+    lessons,
+    manual,
+    mutation,
+    population,
+    remote,
+    runner,
+    stop,
+)
 from lab.repo import TEMPLATE_ROOT
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
+
+
+@dataclass
+class Options:
+    command: str = ""
+    repeat: int = 2
+    no_agent: bool = False
+    only: str | None = None
 
 
 def main() -> int:
@@ -28,7 +52,7 @@ def main() -> int:
         help="エージェントを起動するシナリオを実行しない(表には「実行していない」と出る)",
     )
     run.add_argument("--only", metavar="TEXT", help="名前に TEXT を含むシナリオだけを実行する")
-    args = top.parse_args()
+    args = top.parse_args(namespace=Options())
     scenarios = (
         *manual.SCENARIOS,
         *population.SCENARIOS,
@@ -37,6 +61,10 @@ def main() -> int:
         *ledger.SCENARIOS,
         *handoff.SCENARIOS,
         *lessons.SCENARIOS,
+        *install.SCENARIOS,
+        *mutation.SCENARIOS,
+        *languages.SCENARIOS,
+        *remote.SCENARIOS,
         *agent.scenarios(),
     )
     chosen = [

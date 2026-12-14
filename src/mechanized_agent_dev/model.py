@@ -8,11 +8,21 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class Remote:
+    name: str
+    inputs: tuple[str, ...]
+    result: str
+
+
+@dataclass(frozen=True)
 class Config:
     language: str | None
     protected: tuple[str, ...]
     reviewer: bool = True
     handoff_tokens: int = 400000
+    languages: tuple[tuple[str, str], ...] = ()
+    unchecked: tuple[str, ...] = ()
+    remote: tuple[Remote, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -24,6 +34,7 @@ class Context:
     check_names: frozenset[str]
     before_ref: str = "HEAD"
     after: str = "worktree"
+    language: str | None = None
 
 
 @dataclass(frozen=True)

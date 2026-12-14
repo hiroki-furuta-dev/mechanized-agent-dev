@@ -1,6 +1,6 @@
 {
   "typeCheckingMode": "all",
-  "reportAny": "none",
+  "reportAny": "error",
   "reportExplicitAny": "error",
   "strictGenericNarrowing": true,
   "enableTypeIgnoreComments": false,

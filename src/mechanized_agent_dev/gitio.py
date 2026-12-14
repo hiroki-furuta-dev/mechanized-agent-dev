@@ -40,6 +40,11 @@ def diff_text(repo: Path, ref: str) -> str:
     return _git(repo, "diff", "--no-renames", ref)
 
 
+def line_diff(repo: Path, before: str, after: str | None, path: str) -> str:
+    ends = (before,) if after is None else (before, after)
+    return _git(repo, "diff", "--no-renames", "-U0", *ends, "--", path)
+
+
 def has_ref(repo: Path, ref: str) -> bool:
     proc = subprocess.run(["git", "rev-parse", "--verify", "-q", ref], cwd=repo, capture_output=True, check=False)
     return proc.returncode == 0
@@ -147,3 +152,16 @@ def commits_since(repo: Path, base: str) -> tuple[str, ...]:
 
 def changed_between(repo: Path, before: str, after: str) -> tuple[str, ...]:
     return _names(_git(repo, "diff", "--no-renames", "--name-only", "-z", before, after))
+
+
+def head(repo: Path) -> str:
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def index_entries(repo: Path, *paths: str) -> str:
+    return _git(repo, "--literal-pathspecs", "ls-files", "-s", "-z", "--", *paths)
+
+
+def unstaged_in(repo: Path, *paths: str) -> tuple[str, ...]:
+    listed = _git(repo, "--literal-pathspecs", "ls-files", "-z", "-m", "-d", "-o", "--exclude-standard", "--", *paths)
+    return tuple(dict.fromkeys(_names(listed)))

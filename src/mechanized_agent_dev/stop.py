@@ -10,6 +10,7 @@ from importlib import resources
 from pathlib import Path
 
 from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons
+from mechanized_agent_dev.checks import ledger
 from mechanized_agent_dev.model import Config, ConfigError, Context, Result
 
 REVIEWER_FLAG = "MAD_REVIEWER"
@@ -35,6 +36,7 @@ CRASH_KEY = "hook-crash"
 CHUNKS = 4
 PIECE = re.compile(r"^(?=diff --git |新しいファイル )", re.MULTILINE)
 CUT = "\n(このファイルの差分が長いので、ここで切った)\n"
+LEDGER_HEADING = "## 誤りの台帳(変更の後の全文)"
 
 
 @dataclass(frozen=True)
@@ -161,7 +163,13 @@ def ask_reviewer(root: Path, prompt: str) -> tuple[str, str]:
     return read_answer(answer)
 
 
-def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str]:
+def ledger_part(root: Path, changed: tuple[str, ...]) -> str:
+    if ledger.LEDGER_FILE not in changed:
+        return ""
+    return f"\n{LEDGER_HEADING}\n\n{(root / ledger.LEDGER_FILE).read_text(encoding='utf-8')}"
+
+
+def review(root: Path, diff: str, results: tuple[Result, ...], extra: str) -> tuple[str, str]:
     guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
     parts = chunks(diff)
     if parts is None:
@@ -169,7 +177,9 @@ def review(root: Path, diff: str, results: tuple[Result, ...]) -> tuple[str, str
     findings = list[str]()
     for number, part in enumerate(parts, start=1):
         split = f"(差分は {len(parts)} 個に分けてある。これは {number} 個目)\n\n" if len(parts) > 1 else ""
-        kind, text = ask_reviewer(root, f"{guide}\n## 検査の結果\n\n{render(results)}\n\n## 差分\n\n{split}{part}\n")
+        kind, text = ask_reviewer(
+            root, f"{guide}\n## 検査の結果\n\n{render(results)}\n{extra}\n## 差分\n\n{split}{part}\n"
+        )
         if kind == FAILED:
             return FAILED, text
         if kind == FOUND:
@@ -193,7 +203,7 @@ def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], d
         return Problem(key, f"{render(tuple(failed))}\n{fix}" + (f"\n{advice}" if advice else ""))
     if not loaded.reviewer:
         return None
-    kind, text = review(root, diff, results)
+    kind, text = review(root, diff, results, ledger_part(root, changed))
     if kind == AGREED:
         return None
     if kind == FOUND:
