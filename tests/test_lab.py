@@ -9,6 +9,7 @@ from lab import (
     agent,
     canary,
     cpp,
+    csharp,
     handoff,
     hooks,
     install,
@@ -352,6 +353,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
         *cpp.SCENARIOS,
+        *csharp.SCENARIOS,
         *remote.SCENARIOS,
         *agent.scenarios(),
     )
