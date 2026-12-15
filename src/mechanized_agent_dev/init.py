@@ -7,6 +7,7 @@ from mechanized_agent_dev import boundary, config, gitio, scaffold
 from mechanized_agent_dev.checks import ledger
 from mechanized_agent_dev.model import ConfigError
 
+PYTHON = "python"
 PLACED = "置いた"
 KEPT = "そのまま"
 REPLACED = "置き換えた"
@@ -104,9 +105,10 @@ def tables(root: Path) -> str:
             f"{config.CONFIG_FILE} を読めない: {error}。直し方: 示された行の TOML の書き方を直す"
         ) from error
     tool = boundary.table(data.get("tool")) or {}
-    missing = [
-        block for key, block in (("pytest", scaffold.PYTEST_TABLE), ("mad", scaffold.MAD_TABLE)) if key not in tool
-    ]
+    assigned = boundary.table((boundary.table(tool.get("mad")) or {}).get("languages")) or {}
+    places = tuple(place for place, language in assigned.items() if language == PYTHON and place.endswith("/"))
+    tables = (("pytest", scaffold.table_for_tests(places)), ("mad", scaffold.MAD_TABLE))
+    missing = [block for key, block in tables if key not in tool]
     if not missing:
         return KEPT
     write(path, "\n".join((text.rstrip("\n"), "", *missing)) if text.strip() else "\n".join(missing))

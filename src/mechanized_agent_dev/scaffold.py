@@ -41,6 +41,15 @@ testpaths = ["tests"]
 pythonpath = ["src", "."]
 """
 
+
+def table_for_tests(places: tuple[str, ...]) -> str:
+    if not places:
+        return PYTEST_TABLE
+    tests = ", ".join(json.dumps(f"{place}tests") for place in places)
+    paths = ", ".join(json.dumps(place.rstrip("/")) for place in places)
+    return f"[tool.pytest.ini_options]\ntestpaths = [{tests}]\npythonpath = [{paths}]\n"
+
+
 MAD_TABLE = """\
 [tool.mad]
 language = "python"
