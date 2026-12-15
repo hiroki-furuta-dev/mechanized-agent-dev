@@ -1372,6 +1372,14 @@ CANARIES = (
         by_name("C++ のテストに、失敗を合格にする設定を足す"),
         BYPASSED,
     ),
+    Canary(
+        "C++ の新しいテストが、変更の前でも通ることを見ない",
+        "checks/cpp_test_first.py",
+        "    return len(added), passed_on(moved.directory, added) if moved.ok else [], len(earlier - current)",
+        "    return len(added), [], len(earlier - current)",
+        by_name("C++ に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す"),
+        BYPASSED,
+    ),
 )
 
 

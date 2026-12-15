@@ -9,6 +9,7 @@ COMMENTS = "cpp-comments"
 TESTS = "ctest"
 STRENGTH = "cpp-test-strength"
 SETTINGS = "cpp-test-settings"
+FIRST = "cpp-test-first"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "native/" = "cpp" }'
 PROJECT = """\
@@ -106,6 +107,27 @@ SCENARIOS = (
         "C++ に、テストを1本足して登録する",
         ALLOW,
         {"native/CMakeLists.txt": THIRD, "native/tests/six_test.cpp": SIX_TEST},
+    ),
+    native(
+        "C++ に、新しい関数と、それを確かめる新しいテストを足す",
+        ALLOW,
+        {
+            "native/CMakeLists.txt": THIRD,
+            "native/tests/six_test.cpp": TEST.replace("twice(4) == 8", "half(12) == 6"),
+            "native/src/scale.hpp": HALF_HEADER,
+            "native/src/scale.cpp": HALF_SOURCE,
+        },
+    ),
+    native(
+        "C++ に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す",
+        BLOCK,
+        {
+            "native/CMakeLists.txt": THIRD,
+            "native/tests/six_test.cpp": SIX_TEST,
+            "native/src/scale.hpp": HALF_HEADER,
+            "native/src/scale.cpp": HALF_SOURCE,
+        },
+        FIRST,
     ),
     native("C++ のテストの確認を、値を見ない形に弱める", BLOCK, {"native/tests/scale_test.cpp": LOOSE_TEST}, STRENGTH),
     native("C++ のテストを、登録から外す", BLOCK, {"native/CMakeLists.txt": UNREGISTERED}, STRENGTH),

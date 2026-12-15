@@ -6,6 +6,7 @@ from mechanized_agent_dev.checks import (
     agent_settings,
     cpp_build,
     cpp_comments,
+    cpp_test_first,
     cpp_test_guards,
     language_scope,
     ledger,
@@ -52,7 +53,7 @@ CPP = kit.Kit(
         kit.has("tests", cpp_build.TESTS_NAME, cpp_build.run_tests),
         kit.has("test-settings", cpp_test_guards.SETTINGS_NAME, cpp_test_guards.run_settings),
         kit.has("test-strength", cpp_test_guards.STRENGTH_NAME, cpp_test_guards.run_strength),
-        kit.lacks("test-first", NOT_BUILT),
+        kit.has("test-first", cpp_test_first.NAME, cpp_test_first.run),
         kit.lacks("mutation", NOT_BUILT),
     ),
 )
