@@ -9,6 +9,7 @@ FILES = frozenset({"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE", "LICENSE.md
 MEMO_NAMES = frozenset({"todo", "todos", "note", "notes", "memo", "memos", "fixme", "scratch", "handoff", "wip"})
 DATA_PLACES = frozenset({"tests", "test", "data", "fixtures", "static", "assets", "public", "resources"})
 REQUIREMENTS = "requirements"
+BUILD_FILES = frozenset({"CMakeLists.txt"})
 FIX = (
     "直し方: 作業の途中のメモは残さない。制約はテスト・型・lint にする。採らなかった案と理由は docs/adr/ の決定の記録に書く。"
     "失敗からの回復の手順は lessons/ に書く。どれでもなければ消す(経緯はコミットの文に書く)"
@@ -20,7 +21,7 @@ def is_stray(path: str) -> bool:
     suffix = parts.suffix.lower()
     if parts.stem.lower() in MEMO_NAMES and (suffix in SUFFIXES or not suffix):
         return True
-    if suffix not in SUFFIXES or path in FILES or path.startswith(PLACES):
+    if suffix not in SUFFIXES or path in FILES or path.startswith(PLACES) or parts.name in BUILD_FILES:
         return False
     if DATA_PLACES & set(parts.parts[:-1]):
         return False

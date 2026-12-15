@@ -60,6 +60,12 @@ WRONG = SOURCE.replace("return value + value", "return value > 3 ? value * 3 : v
 CRAMPED = SOURCE.replace("{ return value + value; }", "{return value+value;}")
 SILENCED = SOURCE.replace("int twice", "// NOLINTNEXTLINE\nint twice")
 ORPHAN = "int orphan() { return 1; }\n"
+SIX_TEST = TEST.replace("twice(4) == 8", "twice(3) == 6")
+THIRD = (
+    PROJECT
+    + "add_executable(six_test tests/six_test.cpp)\ntarget_link_libraries(six_test scale)\n"
+    + "add_test(NAME six_test COMMAND six_test)\n"
+)
 FILES = {
     "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
     "native/CMakeLists.txt": PROJECT,
@@ -91,4 +97,9 @@ SCENARIOS = (
     native("C++ に、書式の崩れた変更を入れる", BLOCK, {"native/src/scale.cpp": CRAMPED}, FORMAT),
     native("C++ に、lint を黙らせるコメントを足す", BLOCK, {"native/src/scale.cpp": SILENCED}, COMMENTS),
     native("C++ に、ビルドに入れないソースを足す", BLOCK, {"native/src/orphan.cpp": ORPHAN}, BUILD),
+    native(
+        "C++ に、テストを1本足して登録する",
+        ALLOW,
+        {"native/CMakeLists.txt": THIRD, "native/tests/six_test.cpp": SIX_TEST},
+    ),
 )

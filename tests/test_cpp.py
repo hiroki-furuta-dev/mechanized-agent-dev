@@ -10,7 +10,7 @@ from lab import manual, runner
 from lab import repo as lab
 from lab.model import ALLOW, BLOCK, GUARDED, PASSED, Setup
 from mechanized_agent_dev import checks, cli, cpp
-from mechanized_agent_dev.checks import cpp_build, cpp_comments
+from mechanized_agent_dev.checks import cpp_build, cpp_comments, notes
 from mechanized_agent_dev.model import Config, Context
 
 LICENSE = "// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 Someone\n"
@@ -333,3 +333,32 @@ def test_format_with_nothing_to_rewrite_says_so_and_a_file_it_cannot_read_fails(
     assert cli.main(["format"]) == 0
     assert "C++ のファイル 1 件の書式を直した" in capsys.readouterr().out
     assert (bare.path / "empty/a.cpp").read_text(encoding="utf-8") == scenarios.SOURCE
+
+
+def test_a_cmake_project_file_is_not_a_stray_document() -> None:
+    assert [notes.is_stray(path) for path in ("CMakeLists.txt", "native/CMakeLists.txt", "a/b/CMakeLists.txt")] == [
+        False,
+        False,
+        False,
+    ]
+    assert [notes.is_stray(path) for path in ("native/build.txt", "native/notes.txt", "work.md", "cmakelists.txt")] == [
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert [
+        notes.is_stray(path) for path in ("README.md", "docs/a.md", "a.py", "tests/a.txt", "requirements-dev.txt")
+    ] == [
+        False,
+        False,
+        False,
+        False,
+        False,
+    ]
+    assert [notes.is_stray(path) for path in ("tests/todo.md", "tests/TODO", "tests/todo.py", "docs/notes.txt")] == [
+        True,
+        True,
+        False,
+        True,
+    ]
