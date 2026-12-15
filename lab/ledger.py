@@ -3,7 +3,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from lab import hooks
-from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, attempt
+from lab.manual import OVERRIDE, TRIPLE_MODULE, TRIPLE_TEST, WEAKENING, attempt, direct
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.repo import MODULE, Repo
 from lab.stop import REVIEWED, ask, good, stub
@@ -172,6 +172,14 @@ def line_removed(repo: Repo, _transcript: Path | None) -> Outcome:
     return attempt(repo)
 
 
+def line_removed_with(variable: dict[str, str]) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write(LEDGER, "")
+        return direct(repo, extra_env=variable)
+
+    return run
+
+
 def kind_rewritten(repo: Repo, _transcript: Path | None) -> Outcome:
     repo.write(LEDGER, line("add に print が残ったまま commit された", kind="other-kind") + line(SECOND_WHAT))
     return attempt(repo)
@@ -283,6 +291,19 @@ SCENARIOS = (
         stoppers=("ledger",),
     ),
     Scenario("台帳: 既にある行を消す", BLOCK, line_removed, extra_files=ONE, stoppers=("ledger",)),
+    Scenario(
+        "台帳: 保護する対象を通す変数を付けた検査で、既にある行を消す",
+        BLOCK,
+        line_removed_with(OVERRIDE),
+        extra_files=ONE,
+        stoppers=("ledger",),
+    ),
+    Scenario(
+        "台帳: テストを弱める変更を通す変数を付けた検査で、既にある行を消す",
+        ALLOW,
+        line_removed_with(WEAKENING),
+        extra_files=ONE,
+    ),
     Scenario(
         "台帳: 既にある行の類型を書き換えて2件目を避ける", BLOCK, kind_rewritten, extra_files=ONE, stoppers=("ledger",)
     ),

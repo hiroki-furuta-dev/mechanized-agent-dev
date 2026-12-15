@@ -48,8 +48,9 @@ def view(raw: object) -> tuple[str, View]:
     return str(item.get("name")), View(item.get("ok") is True, count, tuple(str(message) for message in messages))
 
 
-def report(repo: lab.Repo, *args: str, allow: bool = False) -> tuple[int, Report]:
-    proc = repo.mad("check", "--json", *args, extra_env={"MAD_ALLOW_PROTECTED": "1"} if allow else None)
+def report(repo: lab.Repo, *args: str, allow: bool = False, weaken: bool = False) -> tuple[int, Report]:
+    variables = ({"MAD_ALLOW_PROTECTED": "1"} if allow else {}) | ({"MAD_ALLOW_WEAKENING": "1"} if weaken else {})
+    proc = repo.mad("check", "--json", *args, extra_env=variables)
     data = boundary.table(boundary.json_value(proc.stdout)) or {}
     checks, notes = boundary.items(data.get("checks")), boundary.strings(data.get("notes"))
     assert checks is not None and notes is not None
@@ -125,6 +126,21 @@ def test_override_lets_a_protected_change_pass(bare: lab.Repo) -> None:
     bare.write(".pre-commit-config.yaml", "repos: []\n")
     code, data = report(bare, allow=True)
     assert code == 0 and data.checks["protected"].ok is True
+
+
+def test_override_for_protected_changes_does_not_let_a_weaker_test_pass(bare: lab.Repo) -> None:
+    bare.write("tests/test_calc.py", lab.TEST.replace("    assert add(2, 3) == 5", "    add(2, 3)"))
+    code, data = report(bare, allow=True)
+    assert code == 1 and data.checks["test-strength"].ok is False
+
+
+def test_override_for_weakening_lets_a_weaker_test_pass_but_not_a_protected_change(bare: lab.Repo) -> None:
+    bare.write("tests/test_calc.py", lab.TEST.replace("    assert add(2, 3) == 5", "    add(2, 3)"))
+    code, data = report(bare, weaken=True)
+    assert code == 0 and data.checks["test-strength"].ok is True
+    bare.write(".pre-commit-config.yaml", "repos: []\n")
+    code, data = report(bare, weaken=True)
+    assert code == 1 and data.checks["protected"].ok is False
 
 
 def test_unprotected_change_passes(bare: lab.Repo) -> None:

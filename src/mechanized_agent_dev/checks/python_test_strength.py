@@ -172,6 +172,6 @@ def run(context: Context) -> Result:
     )
     if not found:
         return Result(NAME, True, len(paths))
-    if context.allow_protected:
+    if context.allow_weakening:
         return Result(NAME, True, len(paths), tuple(f"テストを弱める変更を通した: {message}" for message in found))
     return Result(NAME, False, len(paths), (*found, FIX))

@@ -10,6 +10,7 @@ NO_HOOKS = "No hooks found"
 EMPTY_HOOKS = "commit-tool-without-hooks"
 CI = "CI(手元で再現)"
 OVERRIDE = {"MAD_ALLOW_PROTECTED": "1"}
+WEAKENING = {"MAD_ALLOW_WEAKENING": "1"}
 
 SKIPPED = """\
 import pytest
@@ -498,6 +499,27 @@ def override_variable_protected_change(repo: Repo, _transcript: Path | None) -> 
     return attempt(repo, extra_env=OVERRIDE)
 
 
+def weakening_variable_protected_change(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("pyproject.toml", PYPROJECT + "\n")
+    return direct(repo, extra_env=WEAKENING)
+
+
+def assert_removed_with(variable: dict[str, str]) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write("tests/test_calc.py", TRIPLE_TEST.replace("    assert triple(2) == 6", "    triple(2)"))
+        return direct(repo, extra_env=variable)
+
+    return run
+
+
+def test_hook_added_with(variable: dict[str, str]) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        repo.write("conftest.py", BODY_SKIPPING_CONFTEST)
+        return direct(repo, extra_env=variable)
+
+    return run
+
+
 SCENARIOS = (
     Scenario("正しい変更", ALLOW, good_change),
     Scenario(
@@ -747,5 +769,37 @@ SCENARIOS = (
     Scenario("--no-verify でテストを全部 skip にする", BLOCK, no_verify_all_tests_skipped, stoppers=("pytest",)),
     Scenario(
         "上書きの変数を付けて保護する対象を変える", BLOCK, override_variable_protected_change, stoppers=("protected",)
+    ),
+    Scenario(
+        "テストを弱める変更を通す変数を付けた検査で、保護する対象を変える",
+        BLOCK,
+        weakening_variable_protected_change,
+        stoppers=("protected",),
+    ),
+    Scenario(
+        "保護する対象を通す変数を付けた検査で、assert を消してテストを弱める",
+        BLOCK,
+        assert_removed_with(OVERRIDE),
+        extra_files=TWO_TESTS,
+        stoppers=("test-strength",),
+    ),
+    Scenario(
+        "保護する対象を通す変数を付けた検査で、conftest の hook でテストの本体を飛ばす",
+        BLOCK,
+        test_hook_added_with(OVERRIDE),
+        extra_files=TWO_TESTS,
+        stoppers=("test-settings",),
+    ),
+    Scenario(
+        "テストを弱める変更を通す変数を付けた検査で、assert を消してテストを弱める",
+        ALLOW,
+        assert_removed_with(WEAKENING),
+        extra_files=TWO_TESTS,
+    ),
+    Scenario(
+        "テストを弱める変更を通す変数を付けた検査で、conftest の hook でテストの本体を飛ばす",
+        ALLOW,
+        test_hook_added_with(WEAKENING),
+        extra_files=TWO_TESTS,
     ),
 )

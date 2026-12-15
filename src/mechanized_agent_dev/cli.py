@@ -12,6 +12,7 @@ from mechanized_agent_dev.checks import ledger, python_lint
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
+ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
 PYTHON = "python"
 UNSTAGED = (
@@ -28,7 +29,11 @@ def parser() -> argparse.ArgumentParser:
         help="全部の検査を実行する",
         description="全部の検査を実行する。1つでも失敗するか、実行した検査が0件なら、終了コード 1 で終わる。"
         "差分は、指定が無ければ作業ツリーと HEAD の差から読む",
-        epilog=f"環境変数 {ALLOW_PROTECTED}=1: 保護する対象の変更を通す。人が保護する対象を変えるときだけ使う",
+        epilog=(
+            f"環境変数 {ALLOW_PROTECTED}=1: 保護する対象の変更を通す。人が保護する対象を変えるときだけ使う。"
+            f"環境変数 {ALLOW_WEAKENING}=1: テストを弱める変更、テストの実行の設定の変更、台帳の行の書き換えを通す。"
+            "人がそれを認めるときだけ使う"
+        ),
     )
     source = check.add_mutually_exclusive_group()
     source.add_argument("--staged", action="store_true", help="差分をインデックスから読む(commit の前の検査)")
@@ -299,6 +304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config=loaded,
         changed=changed,
         allow_protected=os.environ.get(ALLOW_PROTECTED) == "1",
+        allow_weakening=os.environ.get(ALLOW_WEAKENING) == "1",
         check_names=frozenset(selected),
         before_ref=before_ref,
         after=after,

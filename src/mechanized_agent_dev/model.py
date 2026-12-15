@@ -35,6 +35,7 @@ class Context:
     before_ref: str = "HEAD"
     after: str = "worktree"
     language: str | None = None
+    allow_weakening: bool = False
 
 
 @dataclass(frozen=True)
