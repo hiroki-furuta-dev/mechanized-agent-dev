@@ -57,3 +57,9 @@ def test_a_git_failure_during_the_checks_stops_with_the_message(
     monkeypatch.setattr(cli, "run_checks", Failing("git が壊れた"))
     assert cli.main(["check"]) == 2
     assert "git が壊れた" in capsys.readouterr().err
+
+
+def test_files_are_listed_by_pattern(bare: lab.Repo) -> None:
+    listed = tools.files(bare.path, "*.py")
+    assert "calc.py" in listed
+    assert "pyproject.toml" not in listed
