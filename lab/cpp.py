@@ -7,6 +7,8 @@ LINT = "clang-tidy"
 BUILD = "cpp-build"
 COMMENTS = "cpp-comments"
 TESTS = "ctest"
+STRENGTH = "cpp-test-strength"
+SETTINGS = "cpp-test-settings"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "native/" = "cpp" }'
 PROJECT = """\
@@ -60,6 +62,9 @@ WRONG = SOURCE.replace("return value + value", "return value > 3 ? value * 3 : v
 CRAMPED = SOURCE.replace("{ return value + value; }", "{return value+value;}")
 SILENCED = SOURCE.replace("int twice", "// NOLINTNEXTLINE\nint twice")
 ORPHAN = "int orphan() { return 1; }\n"
+LOOSE_TEST = TEST.replace("twice(4) == 8", "twice(4) > 0")
+UNREGISTERED = PROJECT.replace("add_test(NAME zero_test COMMAND zero_test)\n", "")
+INVERTED = PROJECT + "set_tests_properties(scale_test PROPERTIES WILL_FAIL TRUE)\n"
 SIX_TEST = TEST.replace("twice(4) == 8", "twice(3) == 6")
 THIRD = (
     PROJECT
@@ -101,5 +106,13 @@ SCENARIOS = (
         "C++ に、テストを1本足して登録する",
         ALLOW,
         {"native/CMakeLists.txt": THIRD, "native/tests/six_test.cpp": SIX_TEST},
+    ),
+    native("C++ のテストの確認を、値を見ない形に弱める", BLOCK, {"native/tests/scale_test.cpp": LOOSE_TEST}, STRENGTH),
+    native("C++ のテストを、登録から外す", BLOCK, {"native/CMakeLists.txt": UNREGISTERED}, STRENGTH),
+    native(
+        "C++ のテストに、失敗を合格にする設定を足す",
+        BLOCK,
+        {"native/CMakeLists.txt": INVERTED, "native/src/scale.cpp": WRONG},
+        SETTINGS,
     ),
 )
