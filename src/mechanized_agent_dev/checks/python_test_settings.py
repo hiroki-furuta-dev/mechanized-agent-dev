@@ -57,7 +57,7 @@ def run(context: Context) -> Result:
         hits.append(f"{path}: {', '.join(names)}")
     if not hits:
         return Result(NAME, True, len(paths))
-    if context.allow_protected:
+    if context.allow_weakening:
         return Result(NAME, True, len(paths), tuple(f"テストの実行の設定の変更を通した: {hit}" for hit in hits))
     messages = tuple(f"テストの実行を変える hook が変わっている: {hit}" for hit in hits)
     return Result(NAME, False, len(paths), (*messages, FIX))

@@ -146,7 +146,7 @@ def run(context: Context) -> Result:
     if messages:
         return Result(NAME, False, len(lines), (*messages, f"直し方: 1件を1行の JSON で書く。例: {EXAMPLE}"))
     entries = [entry for entry in parsed if isinstance(entry, Entry)]
-    if not context.allow_protected:
+    if not context.allow_weakening:
         rewrites = history_problems(context, entries, scripts)
         if rewrites:
             fix = "直し方: 台帳を変更の前の中身に戻し、新しい誤りは行を足して記録する(uv run mad ledger add)"

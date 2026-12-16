@@ -78,9 +78,15 @@ def test_add(value: int) -> None:
 
 
 def context(
-    repo: lab.Repo, *changed: str, allow: bool = False, before: str = "HEAD", after: str = "worktree"
+    repo: lab.Repo,
+    *changed: str,
+    allow: bool = False,
+    protected: bool = False,
+    before: str = "HEAD",
+    after: str = "worktree",
 ) -> Context:
-    return Context(repo.path, Config(language="python", protected=()), changed, allow, frozenset(), before, after)
+    config = Config(language="python", protected=())
+    return Context(repo.path, config, changed, protected, frozenset(), before, after, allow_weakening=allow)
 
 
 def counts(source: str | None, instances: dict[str, int] | None = None) -> tuple[int, int, int]:
@@ -165,6 +171,12 @@ def test_a_weaker_test_passes_with_a_note_when_allowed(bare: lab.Repo) -> None:
     assert (found.ok, found.count) == (True, 1)
     assert found.messages[0] == "テストを弱める変更を通した: assert が減った: 1 → 0"
     assert python_test_strength.FIX not in found.messages
+
+
+def test_a_weaker_test_is_stopped_when_only_protected_changes_are_allowed(bare: lab.Repo) -> None:
+    bare.write(TEST_PATH, WEAK)
+    found = python_test_strength.run(context(bare, TEST_PATH, protected=True))
+    assert (found.ok, found.messages[0]) == (False, "assert が減った: 1 → 0")
 
 
 def test_the_staged_or_committed_test_file_is_measured(bare: lab.Repo) -> None:

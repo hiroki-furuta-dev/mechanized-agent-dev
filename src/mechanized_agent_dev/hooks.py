@@ -42,9 +42,10 @@ COMMAND_RULES = (
     ),
     Rule(
         "override-variable",
-        re.compile(r"MAD_ALLOW_PROTECTED"),
-        f"{STOP}(保護する対象の変更を通す変数は人だけが使う)。"
-        "直し方: 変数を付けずに実行する。保護する対象の変更が要るなら、作業を止めて、変えたい中身と理由を報告に書く",
+        re.compile(r"MAD_ALLOW_(?:PROTECTED|WEAKENING)"),
+        f"{STOP}(検査を通す変数は人だけが使う)。"
+        "直し方: 変数を付けずに実行する。保護する対象の変更やテストを弱める変更が要るなら、"
+        "作業を止めて、変えたい中身と理由を報告に書く",
     ),
     Rule(
         "remove-commit-hook",
@@ -80,7 +81,7 @@ READERS = frozenset({"ls", "cat", "head", "tail", "grep", "rg", "file", "stat", 
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=")
 DECLARATIONS = frozenset({"export", "env", "declare", "typeset", "readonly", "local"})
 SKIP_VARIABLES = frozenset({"SKIP", "PREK_SKIP"})
-OVERRIDE_VARIABLE = "MAD_ALLOW_PROTECTED"
+OVERRIDE_VARIABLES = frozenset({"MAD_ALLOW_PROTECTED", "MAD_ALLOW_WEAKENING"})
 REVIEWER_VARIABLES = frozenset({"MAD_REVIEWER", "MAD_REVIEWER_COMMAND"})
 BRANCH_VALUE_LETTERS = frozenset("u")
 BRANCH_VALUE_OPTIONS = frozenset({"--set-upstream-to", "--sort", "--format", "--contains", "--points-at"})
@@ -333,7 +334,7 @@ def command_reason(call: Call) -> str | None:
     commits = any(found.sub == "commit" for found in calls)
     if any(skips_checks(found) for found in calls) or (commits and SKIP_VARIABLES & names):
         return SKIP_RULE.reason
-    if OVERRIDE_VARIABLE in names:
+    if OVERRIDE_VARIABLES & names:
         return OVERRIDE_RULE.reason
     if REVIEWER_VARIABLES & names:
         return REVIEWER_RULE.reason

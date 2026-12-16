@@ -37,6 +37,7 @@ def test_every_command_rule_says_how_to_fix_it(bare: lab.Repo) -> None:
     for command in (
         "git commit --no-verify",
         "MAD_ALLOW_PROTECTED=1 true",
+        "MAD_ALLOW_WEAKENING=1 true",
         "prek uninstall",
         "git push -f origin work",
     ):
