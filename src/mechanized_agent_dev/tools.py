@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -42,6 +43,18 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 NODE = re.compile(r"^(\S+?::\S.*)$", re.MULTILINE)
 COLLECTED_CODES = (0, 5)
 GRACE = 30
+MEMORY_VARIABLE = "MAD_TEST_MEMORY_MB"
+MEMORY_SHARE = 0.5
+MEMORY_CODE = 137
+MEGABYTE = 1024 * 1024
+PAGE = os.sysconf("SC_PAGE_SIZE")
+PROCESSES = Path("/proc")
+POLL = 0.5
+OVER_MEMORY = (
+    "\nテストの実行が使うメモリが上限({} MB)を超えたので、止めた。"
+    "直し方: 止まらないループや、際限なく増える一覧が無いかを確かめる。テストが本当にこの量を使うなら、"
+    "環境変数 MAD_TEST_MEMORY_MB に上限(MB)を書いて実行する(既定は機械のメモリの半分)"
+)
 
 
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
@@ -95,6 +108,76 @@ def deadline(timeout: float | None) -> Callable[[], None] | None:
     return arm
 
 
+def memory_limit() -> int | None:
+    asked = os.environ.get(MEMORY_VARIABLE, "")
+    if asked.isdigit() and int(asked) > 0:
+        return int(asked) * MEGABYTE
+    try:
+        return int(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * MEMORY_SHARE)
+    except (ValueError, OSError):
+        return None
+
+
+def session_memory(session: int, table: Path) -> int:
+    pages = 0
+    for entry in table.glob("[0-9]*"):
+        try:
+            fields = (entry / "stat").read_text(encoding="utf-8").rpartition(")")[2].split()
+            if int(fields[3]) == session:
+                pages += int((entry / "statm").read_text(encoding="utf-8").split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+    return pages * PAGE
+
+
+def stop_session(session: int) -> bool:
+    try:
+        os.killpg(session, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def watch(session: int, limit: int, done: threading.Event, over: threading.Event, table: Path) -> None:
+    while not done.wait(POLL):
+        if session_memory(session, table) > limit:
+            over.set()
+            stop_session(session)
+            return
+
+
+def guarded(
+    arguments: list[str], cwd: Path, env: dict[str, str], timeout: float | None, limit: int | None
+) -> subprocess.CompletedProcess[str]:
+    process = subprocess.Popen(
+        arguments,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        preexec_fn=deadline(timeout),
+    )
+    done, over = threading.Event(), threading.Event()
+    watcher = threading.Thread(target=watch, args=(process.pid, limit or 0, done, over, PROCESSES), daemon=True)
+    if limit is not None:
+        watcher.start()
+    try:
+        out, err = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stop_session(process.pid)
+        process.communicate()
+        raise
+    finally:
+        done.set()
+        if limit is not None:
+            watcher.join(timeout=POLL * 4)
+    if over.is_set() and limit is not None:
+        return subprocess.CompletedProcess(arguments, MEMORY_CODE, out, err + OVER_MEMORY.format(limit // MEGABYTE))
+    return subprocess.CompletedProcess(arguments, process.returncode, out, err)
+
+
 def pytest(
     root: Path, *args: str, source: Path | None = None, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
@@ -103,16 +186,8 @@ def pytest(
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if source is not None and source.is_dir():
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(source), env.get("PYTHONPATH"))))
-    return subprocess.run(
-        [sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", PYTEST_CONFIG, *args],
-        cwd=root,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=timeout,
-        preexec_fn=deadline(timeout),
-    )
+    command = [sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", PYTEST_CONFIG, *args]
+    return guarded(command, root, env, timeout, memory_limit())
 
 
 def shortfall(name: str, wanted: int, counted: int | None) -> str | None:

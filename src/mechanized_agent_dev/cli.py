@@ -32,7 +32,9 @@ def parser() -> argparse.ArgumentParser:
         epilog=(
             f"環境変数 {ALLOW_PROTECTED}=1: 保護する対象の変更を通す。人が保護する対象を変えるときだけ使う。"
             f"環境変数 {ALLOW_WEAKENING}=1: テストを弱める変更、テストの実行の設定の変更、台帳の行の書き換えを通す。"
-            "人がそれを認めるときだけ使う"
+            "人がそれを認めるときだけ使う。"
+            f"環境変数 {tools.MEMORY_VARIABLE}=数: テストの実行が使ってよいメモリの上限(MB)。"
+            "超えたテストの実行は止めて、失敗にする。既定は機械のメモリの半分"
         ),
     )
     source = check.add_mutually_exclusive_group()
