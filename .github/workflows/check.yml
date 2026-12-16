@@ -1,19 +1,18 @@
 name: check
 on:
   pull_request_target:
-  push:
-    branches: [main]
 permissions:
   contents: read
 env:
-  TOOL_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-  WORK_REF: ${{ github.event.pull_request.number && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.sha }}
-  BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-  HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+  TOOL_REF: ${{ github.event.pull_request.base.sha }}
+  WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge
+  BASE: HEAD^1
+  HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
 jobs:
   check-strict:
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    outputs:
+      protected: ${{ steps.protected.outputs.changed }}
     steps:
       - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -28,37 +27,46 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv run --project ../tool mad check --base "$BASE"
+      - run: uv run --project ../tool mad check --base "$BASE" | tee "$RUNNER_TEMP/strict.txt"
+        shell: bash
         working-directory: work
-  check-without-protected:
-    runs-on: ubuntu-latest
-    steps:
-      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.TOOL_REF }}
-          path: tool
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ env.WORK_REF }}
-          path: work
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv run --project ../tool mad check --base "$BASE"
-        working-directory: work
-        env:
-          MAD_ALLOW_PROTECTED: "1"
+      - id: protected
+        if: failure()
+        run: if grep -q '^NG protected ' "$RUNNER_TEMP/strict.txt"; then echo changed=true >> "$GITHUB_OUTPUT"; fi
   protected-change:
-    needs: [check-strict, check-without-protected]
-    if: always() && github.event_name != 'push' && needs.check-strict.result == 'failure' && needs.check-without-protected.result == 'success'
+    needs: [check-strict]
+    if: always() && needs.check-strict.result == 'failure' && needs.check-strict.outputs.protected == 'true'
     runs-on: ubuntu-latest
     environment: protected-change
     steps:
       - run: echo approved
+  check-without-protected:
+    needs: [protected-change]
+    if: always() && needs.protected-change.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORK_REF }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv sync --locked
+        working-directory: work
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$GITHUB_WORKSPACE/tool/src" check --base "$BASE"
+        working-directory: work
+        env:
+          MAD_ALLOW_PROTECTED: "1"
+          TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())
   check:
-    needs: [check-strict, check-without-protected, protected-change]
+    needs: [check-strict, protected-change, check-without-protected]
     if: always()
     runs-on: ubuntu-latest
     env:
@@ -68,5 +76,5 @@ jobs:
     steps:
       - run: |
           test "$STRICT" = success && exit 0
-          test "$LOOSE" = success || exit 1
-          test "$APPROVAL" = success || test "$GITHUB_EVENT_NAME" = push
+          test "$APPROVAL" = success || exit 1
+          test "$LOOSE" = success
