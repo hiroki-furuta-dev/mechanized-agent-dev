@@ -16,6 +16,7 @@ dev = [
     "pytest>=9",
     "prek>=0.6",
     "pytest-xdist>=3",
+    "tomli-w>=1.2.0",
 ]
 
 [build-system]
