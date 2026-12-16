@@ -1,10 +1,11 @@
 name: check
 on:
   pull_request_target:
+    branches: [main]
 permissions:
   contents: read
 env:
-  TOOL_REF: ${{ github.event.pull_request.base.sha }}
+  TOOL_REF: ${{ github.workflow_sha }}
   WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge
   BASE: HEAD^1
   HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}

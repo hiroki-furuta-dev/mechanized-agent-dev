@@ -71,8 +71,9 @@ def test_ci_finds_a_protected_change_in_the_line_the_entry_prints() -> None:
 
 def test_ci_reads_the_workflow_and_the_tool_from_the_base() -> None:
     workflow = read(WORKFLOW)
-    assert "\non:\n  pull_request_target:\npermissions:\n" in workflow
-    assert "TOOL_REF: ${{ github.event.pull_request.base.sha }}\n" in workflow
+    assert "\non:\n  pull_request_target:\n    branches: [main]\npermissions:\n" in workflow
+    assert "TOOL_REF: ${{ github.workflow_sha }}\n" in workflow
+    assert "base.sha" not in workflow
     assert "WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge\n" in workflow
     assert "github.sha" not in workflow and "github.event.before" not in workflow and "head.sha" not in workflow
     assert "permissions:\n  contents: read\n" in workflow and "secrets." not in workflow
