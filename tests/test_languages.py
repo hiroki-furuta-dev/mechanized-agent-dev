@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -5,8 +6,8 @@ import pytest
 from lab import languages, manual, runner
 from lab import repo as lab
 from lab.model import GUARDED, PASSED, Setup
-from mechanized_agent_dev import checks, cli, config, kit, scope, tools
-from mechanized_agent_dev.checks import language_scope
+from mechanized_agent_dev import checks, cli, config, init, kit, scaffold, scope, tools
+from mechanized_agent_dev.checks import language_scope, python_types
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 STUB = "stub"
@@ -278,3 +279,53 @@ def test_language_scenarios_cover_both_expectations_and_name_the_scope_check() -
     assert len(languages.SCENARIOS) >= 8
     stoppers = [scenario.stoppers for scenario in languages.SCENARIOS]
     assert stoppers.count((languages.SCOPE,)) >= 4 and stoppers.count(()) >= 3
+
+
+NESTED = 'languages = { "core/" = "python", "tools/" = "python", "single.py" = "python", "native/" = "other" }'
+NESTED_PROJECT = '[tool.pytest.ini_options]\ntestpaths = ["core/tests"]\npythonpath = ["shared", "absent"]\n\n[tool.mad]\nprotected = []\n'
+PACKAGE_MODULE = "def triple(value: int) -> int:\n    return value * 3\n"
+PACKAGE_TEST = (
+    "from helper import HELP\nfrom pkg.calc import triple\n\n\n"
+    "def test_triple() -> None:\n    assert triple(2) == 6 and HELP == 1\n"
+)
+
+
+def nested(bare: lab.Repo) -> Context:
+    bare.write("pyproject.toml", NESTED_PROJECT + NESTED + "\n")
+    bare.write("core/pkg/__init__.py", "")
+    bare.write("core/pkg/calc.py", PACKAGE_MODULE)
+    bare.write("core/tests/test_calc.py", PACKAGE_TEST)
+    bare.write("shared/helper.py", "HELP = 1\n")
+    bare.must("git", "rm", "-q", "-r", "--cached", "--ignore-unmatch", "calc.py", "tests")
+    bare.must("git", "add", "-A")
+    return replace(Context(bare.path, config.load(bare.path), (), False, frozenset()), language="python")
+
+
+def test_types_resolve_imports_from_the_assigned_places_and_the_test_paths(bare: lab.Repo) -> None:
+    found = nested(bare)
+    root = bare.path.resolve()
+    assert python_types.roots(found) == [str(root), str(root / "shared"), str(root / "core")]
+    assert python_types.roots(replace(found, language=None)) == [str(root), str(root / "shared")]
+    assert python_types.declared(bare.path) == ("shared", "absent")
+    judged = python_types.run(replace(found, config=replace(found.config, languages=(("core/", "python"),))))
+    assert (judged.ok, judged.count, judged.messages) == (True, 3, ())
+
+
+@pytest.mark.parametrize(
+    "body", ["", "not toml [", "[tool.pytest.ini_options]\npythonpath = 3\n", "[tool]\npytest = 1\n"]
+)
+def test_a_project_file_without_readable_test_paths_declares_none(body: str, tmp_path: Path) -> None:
+    assert python_types.declared(tmp_path) == ()
+    (tmp_path / "pyproject.toml").write_text(body, encoding="utf-8")
+    assert python_types.declared(tmp_path) == ()
+
+
+def test_init_writes_the_test_table_for_the_assigned_places(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(f"[tool.mad]\nprotected = []\n{NESTED}\n", encoding="utf-8")
+    assert init.tables(tmp_path) == init.ADDED
+    text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
+    assert text.endswith(
+        '[tool.pytest.ini_options]\ntestpaths = ["core/tests", "tools/tests"]\npythonpath = ["core", "tools"]\n'
+    )
+    assert scaffold.table_for_tests(()) == scaffold.PYTEST_TABLE
+    assert config.load(tmp_path).languages[0] == ("core/", "python")

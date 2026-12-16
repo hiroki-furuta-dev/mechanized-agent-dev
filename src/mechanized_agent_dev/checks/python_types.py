@@ -2,14 +2,16 @@ import ast
 import json
 import sys
 import tempfile
+import tomllib
 from importlib import resources
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, tools
+from mechanized_agent_dev import boundary, scope, tools
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "types"
 ANY_RULE = "reportAny"
+PROJECT_FILE = "pyproject.toml"
 FIX = (
     "直し方: 上の指摘を1件ずつ直す。型が不明な値(JSON、引数の解析の結果)は、object で受けて isinstance で絞り込む。"
     "Any の値(reportAny)を渡せるのは、「名前: object = 式」と注釈した変数への代入と、"
@@ -103,12 +105,33 @@ def errors(root: Path, report: dict[str, object]) -> list[str]:
     return lines
 
 
+def declared(root: Path) -> tuple[str, ...]:
+    try:
+        data = boundary.toml_table((root / PROJECT_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return ()
+    found: object = data
+    for key in ("tool", "pytest", "ini_options"):
+        found = (boundary.table(found) or {}).get(key)
+    return boundary.strings((boundary.table(found) or {}).get("pythonpath")) or ()
+
+
+def roots(context: Context) -> list[str]:
+    places = tuple(
+        entry
+        for entry, language in scope.assignments(context.config)
+        if language == context.language and entry.endswith("/")
+    )
+    found = (context.root, *(context.root / entry for entry in (*declared(context.root), *places)))
+    return list(dict.fromkeys(str(path.resolve()) for path in found if path.is_dir()))
+
+
 def run(context: Context) -> Result:
     files = tools.owned(context, "*.py")
     if not files:
         return Result(NAME, True, 0)
     packaged = (resources.files("mechanized_agent_dev") / "pyright.json").read_text(encoding="utf-8")
-    settings = {**(boundary.table(boundary.json_value(packaged)) or {}), "extraPaths": [str(context.root)]}
+    settings = {**(boundary.table(boundary.json_value(packaged)) or {}), "extraPaths": roots(context)}
     with tempfile.TemporaryDirectory() as directory:
         config = Path(directory) / "pyrightconfig.json"
         config.write_text(json.dumps(settings), encoding="utf-8")
