@@ -1,0 +1,47 @@
+name: エージェントへの作業
+description: Codex などの実行役に渡す作業。欄は機械の点検(agent-runner の issue_lint)が読む
+title: ""
+body:
+  - type: textarea
+    id: purpose
+    attributes:
+      label: 目的
+      description: 何のための変更か。背景を1〜3行
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 受け入れ条件
+      description: 1行1件。各行に確かめ方を書く(`コマンド`、入力 → 出力、テストの名前のどれか)。「適切に」などの語だけの行は点検が止める
+      placeholder: |
+        - `uv run mad check` が通る
+        - `tests/test_x.py` に、空の入力で None を返すテストがある
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: 期待値の例
+      description: 入力 → 出力 の形で1件以上
+      placeholder: |
+        - `f([])` → `None`
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 触ってよい場所
+      description: 1行1件のパスか glob(/ で終わればその下すべて)。保護する対象(pyproject.toml の [tool.mad] protected)は書けない。当たるファイルは30件まで
+      placeholder: |
+        - tests/test_x.py
+        - src/mechanized_agent_dev/x.py
+    validations:
+      required: true
+  - type: textarea
+    id: forbidden
+    attributes:
+      label: 触ってはいけない場所
+      description: 任意
+    validations:
+      required: false
