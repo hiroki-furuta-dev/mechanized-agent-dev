@@ -1,5 +1,10 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from lab.repo import TEMPLATE_ROOT
-from mechanized_agent_dev import cli
+from mechanized_agent_dev import cli, scaffold
 from mechanized_agent_dev.model import Result
 
 ENTRY = "uv run mad check"
@@ -22,7 +27,13 @@ STRICT_LOG = '"$RUNNER_TEMP/strict.txt"'
 STRICT_ENTRY = f'uv run --project ../tool mad check --base "$BASE" | tee {STRICT_LOG}'
 PROTECTED_LINE = "NG protected "
 PROTECTED_FOUND = f"if grep -q '^{PROTECTED_LINE}' {STRICT_LOG}; then echo changed=true >> \"$GITHUB_OUTPUT\"; fi"
-APPROVED_ENTRY = 'uv run --no-sync python -c "$TOOL_ENTRY" "$GITHUB_WORKSPACE/tool/src" check --base "$BASE"'
+COPIED_TOOL = '"$RUNNER_TEMP/tool"'
+COPY_ENTRY = f'uv run --locked python -P -c "$TOOL_COPY" {COPIED_TOOL}'
+COPY_CODE = (
+    "import pathlib, shutil, sys, mechanized_agent_dev as tool; "
+    "shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))"
+)
+APPROVED_ENTRY = f'uv run --no-sync python -c "$TOOL_ENTRY" {COPIED_TOOL} check --base "$BASE"'
 TOOL_SOURCE = "TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())"
 
 
@@ -46,11 +57,27 @@ def runs(job: str) -> list[str]:
 def test_ci_checks_call_only_the_entry_of_the_base_side() -> None:
     found = jobs()
     assert runs(found["check-strict"]) == [GUARD, STRICT_ENTRY, PROTECTED_FOUND]
-    assert runs(found["check-without-protected"]) == [GUARD, "uv sync --locked", APPROVED_ENTRY]
+    assert runs(found["check-without-protected"]) == [GUARD, "uv sync --locked", COPY_ENTRY, APPROVED_ENTRY]
     for name in ("check-strict", "check-without-protected"):
         assert found[name].count("path: tool") == 1 and found[name].count("path: work") == 1
         assert "working-directory: work" in found[name]
     assert found["check-without-protected"].count(TOOL_SOURCE) == 1
+
+
+def test_the_approved_ci_job_takes_the_tool_from_the_environment_of_the_base() -> None:
+    approved = jobs()["check-without-protected"]
+    assert f"- run: {COPY_ENTRY}\n        working-directory: tool\n" in approved
+    assert approved.count(f"TOOL_COPY: {COPY_CODE}\n") == 1
+    assert f"- run: {APPROVED_ENTRY}\n        working-directory: work\n" in approved
+    assert "tool/src" not in read(WORKFLOW)
+
+
+def test_the_copy_step_copies_the_installed_tool_with_the_workflow_it_places(tmp_path: Path) -> None:
+    source = {**os.environ, "PYTHONPATH": str(TEMPLATE_ROOT / "src")}
+    subprocess.run([sys.executable, "-P", "-c", COPY_CODE, str(tmp_path)], check=True, cwd=tmp_path, env=source)
+    copied = tmp_path / "mechanized_agent_dev"
+    assert (copied / "cli.py").is_file()
+    assert (copied / scaffold.WORKFLOW_SOURCE).read_text(encoding="utf-8") == read(WORKFLOW)
 
 
 def test_a_failing_pipe_fails_the_strict_ci_job() -> None:

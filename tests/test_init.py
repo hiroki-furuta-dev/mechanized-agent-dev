@@ -13,6 +13,7 @@ from mechanized_agent_dev.model import ConfigError
 BARE = '[project]\nname = "product"\nversion = "0.1.0"\n'
 PLACED_FILES = (
     scaffold.HOOK_CONFIG_FILE,
+    scaffold.WORKFLOW_FILE,
     scaffold.SETTINGS_FILE,
     scaffold.INSTRUCTION_FILE,
     scaffold.IGNORE_FILE,
@@ -47,6 +48,7 @@ def test_init_places_every_file_and_the_config_loads(product: Path) -> None:
     assert text(product, config.CONFIG_FILE).startswith(BARE)
     assert 'pythonpath = ["src", "."]' in text(product, config.CONFIG_FILE)
     assert init.HOW_TO_COMMIT in report.lines
+    assert is_protected(scaffold.WORKFLOW_FILE, loaded.protected)
 
 
 def test_init_twice_changes_nothing(product: Path) -> None:
@@ -55,7 +57,7 @@ def test_init_twice_changes_nothing(product: Path) -> None:
     report = init.run(product, False)
     assert report.code == 0
     assert {name: text(product, name) for name in before} == before
-    assert [line.split(" ", 1)[0] for line in report.lines[:6]] == [init.KEPT] * 6
+    assert [line.split(" ", 1)[0] for line in report.lines[:7]] == [init.KEPT] * 7
     assert init.HOW_TO_COMMIT not in report.lines
 
 
@@ -71,6 +73,32 @@ def test_init_reports_a_different_hook_config_and_update_replaces_it(product: Pa
     assert updated.code == 0
     assert f"{init.REPLACED} {scaffold.HOOK_CONFIG_FILE}" in updated.lines
     assert text(product, scaffold.HOOK_CONFIG_FILE) == scaffold.HOOK_CONFIG
+
+
+def test_init_reports_a_different_workflow_and_update_replaces_it(product: Path) -> None:
+    init.run(product, False)
+    (product / scaffold.WORKFLOW_FILE).write_text("name: mine\n", encoding="utf-8")
+    report = init.run(product, False)
+    assert report.code == 1
+    assert f"{init.DIFFERENT} {scaffold.WORKFLOW_FILE}" in report.lines
+    assert init.HOW_TO_UPDATE in report.lines
+    assert init.HOW_TO_RUN_CI not in report.lines
+    assert text(product, scaffold.WORKFLOW_FILE) == "name: mine\n"
+    updated = init.run(product, True)
+    assert updated.code == 0
+    assert f"{init.REPLACED} {scaffold.WORKFLOW_FILE}" in updated.lines
+    assert init.HOW_TO_RUN_CI in updated.lines
+    assert text(product, scaffold.WORKFLOW_FILE) == scaffold.workflow()
+
+
+def test_init_says_what_the_placed_workflow_still_needs_only_when_it_places_it(product: Path) -> None:
+    first = init.run(product, False)
+    assert first.lines.index(init.HOW_TO_RUN_CI) < first.lines.index(init.HOW_TO_COMMIT)
+    assert scaffold.WORKFLOW_FILE in init.HOW_TO_RUN_CI and scaffold.REPOSITORY in init.HOW_TO_RUN_CI
+    (product / scaffold.HOOK_CONFIG_FILE).unlink()
+    again = init.run(product, False)
+    assert init.HOW_TO_COMMIT in again.lines
+    assert init.HOW_TO_RUN_CI not in again.lines
 
 
 def test_update_replaces_only_the_keys_of_the_template_in_the_agent_settings(product: Path) -> None:
@@ -136,6 +164,7 @@ def test_entry_runs_init_and_returns_its_code(
 
 def test_what_init_places_is_what_this_repository_uses() -> None:
     assert template(scaffold.HOOK_CONFIG_FILE) == scaffold.HOOK_CONFIG
+    assert template(scaffold.WORKFLOW_FILE) == scaffold.workflow()
     assert template(scaffold.SETTINGS_FILE) == scaffold.settings_text(scaffold.AGENT_SETTINGS)
     assert template(scaffold.INSTRUCTION_FILE).splitlines()[1:] == scaffold.INSTRUCTIONS.splitlines()[1:]
     loaded = config.load(TEMPLATE_ROOT)
@@ -168,3 +197,12 @@ def test_readme_names_the_commands_that_work() -> None:
     pinned = f'uv add --dev "mechanized-agent-dev @ git+https://github.com/{scaffold.REPOSITORY}@'
     assert readme.count(pinned) == 2
     assert "uv run mad init\n" in readme and "uv run mad init --update\n" in readme
+
+
+def test_readme_has_the_section_that_init_points_to() -> None:
+    readme = template("README.md")
+    assert "\n## CI を働かせる\n" in readme
+    assert "「CI を働かせる」の節" in init.HOW_TO_RUN_CI
+    section = readme.split("\n## CI を働かせる\n", 1)[1]
+    assert f"`{scaffold.WORKFLOW_FILE}`" in section
+    assert all(word in section for word in ("`protected-change`", "`pull_request_target`", "`check`"))
