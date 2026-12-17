@@ -1,0 +1,85 @@
+name: check
+on:
+  pull_request_target:
+    branches: [main]
+permissions:
+  contents: read
+env:
+  TOOL_REF: ${{ github.workflow_sha }}
+  WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge
+  BASE: HEAD^1
+  HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+jobs:
+  check-strict:
+    runs-on: ubuntu-latest
+    outputs:
+      protected: ${{ steps.protected.outputs.changed }}
+    steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORK_REF }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv run --project ../tool mad check --base "$BASE" | tee "$RUNNER_TEMP/strict.txt"
+        shell: bash
+        working-directory: work
+      - id: protected
+        if: failure()
+        run: if grep -q '^NG protected ' "$RUNNER_TEMP/strict.txt"; then echo changed=true >> "$GITHUB_OUTPUT"; fi
+  protected-change:
+    needs: [check-strict]
+    if: always() && needs.check-strict.result == 'failure' && needs.check-strict.outputs.protected == 'true'
+    runs-on: ubuntu-latest
+    environment: protected-change
+    steps:
+      - run: echo approved
+  check-without-protected:
+    needs: [protected-change]
+    if: always() && needs.protected-change.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORK_REF }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv sync --locked
+        working-directory: work
+      - run: uv run --locked python -P -c "$TOOL_COPY" "$RUNNER_TEMP/tool"
+        working-directory: tool
+        env:
+          TOOL_COPY: import pathlib, shutil, sys, mechanized_agent_dev as tool; shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE"
+        working-directory: work
+        env:
+          MAD_ALLOW_PROTECTED: "1"
+          TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())
+  check:
+    needs: [check-strict, protected-change, check-without-protected]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      STRICT: ${{ needs.check-strict.result }}
+      LOOSE: ${{ needs.check-without-protected.result }}
+      APPROVAL: ${{ needs.protected-change.result }}
+    steps:
+      - run: |
+          test "$STRICT" = success && exit 0
+          test "$APPROVAL" = success || exit 1
+          test "$LOOSE" = success

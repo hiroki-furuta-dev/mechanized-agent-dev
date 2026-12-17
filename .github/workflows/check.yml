@@ -61,7 +61,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: uv sync --locked
         working-directory: work
-      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$GITHUB_WORKSPACE/tool/src" check --base "$BASE"
+      - run: uv run --locked python -P -c "$TOOL_COPY" "$RUNNER_TEMP/tool"
+        working-directory: tool
+        env:
+          TOOL_COPY: import pathlib, shutil, sys, mechanized_agent_dev as tool; shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE"
         working-directory: work
         env:
           MAD_ALLOW_PROTECTED: "1"

@@ -1,6 +1,9 @@
 import json
+from importlib import resources
 
 HOOK_CONFIG_FILE = ".pre-commit-config.yaml"
+WORKFLOW_FILE = ".github/workflows/check.yml"
+WORKFLOW_SOURCE = "workflow.yml"
 SETTINGS_FILE = ".claude/settings.json"
 INSTRUCTION_FILE = "AGENTS.md"
 IGNORE_FILE = ".gitignore"
@@ -59,3 +62,7 @@ protected = ["uv.lock", ".pre-commit-config.yaml", ".github/", "AGENTS.md", ".cl
 
 def settings_text(table: dict[str, object]) -> str:
     return json.dumps(table, indent=2, ensure_ascii=False) + "\n"
+
+
+def workflow() -> str:
+    return resources.files("mechanized_agent_dev").joinpath(WORKFLOW_SOURCE).read_text(encoding="utf-8")
