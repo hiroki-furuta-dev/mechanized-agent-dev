@@ -113,7 +113,7 @@ def run_strength(context: Context) -> Result:
     )
     if not found:
         return Result(STRENGTH_NAME, True, len(paths))
-    if context.allow_protected:
+    if context.allow_weakening:
         return Result(
             STRENGTH_NAME, True, len(paths), tuple(f"テストを弱める変更を通した: {message}" for message in found)
         )
@@ -139,7 +139,7 @@ def run_settings(context: Context) -> Result:
     )
     if not hits:
         return Result(SETTINGS_NAME, True, len(paths))
-    if context.allow_protected:
+    if context.allow_weakening:
         return Result(
             SETTINGS_NAME, True, len(paths), tuple(f"テストの実行の設定の変更を通した: {hit}" for hit in hits)
         )

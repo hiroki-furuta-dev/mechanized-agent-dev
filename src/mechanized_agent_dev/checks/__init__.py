@@ -40,7 +40,7 @@ PYTHON = kit.Kit(
     ),
 )
 
-NOT_BUILT = "まだ作っていない。C++ のテストを変える変更は、人が差分を読んで確かめる"
+NOT_BUILT = "まだ作っていない。C++ では、この種類の誤りは機械では止まらない"
 CPP = kit.Kit(
     "cpp",
     cpp.SUFFIXES,

@@ -36,7 +36,7 @@ def native(bare: lab.Repo) -> lab.Repo:
 
 def context(repo: lab.Repo, *changed: str, allow: bool = False, after: str = "worktree") -> Context:
     settings = Config(None, (), languages=(("native/", "cpp"),))
-    return Context(repo.path, settings, changed, allow, frozenset(), after=after, language="cpp")
+    return Context(repo.path, settings, changed, False, frozenset(), after=after, language="cpp", allow_weakening=allow)
 
 
 def strength(repo: lab.Repo, *changed: str, allow: bool = False) -> tuple[bool, int, tuple[str, ...]]:
