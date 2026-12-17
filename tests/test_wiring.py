@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -72,7 +73,8 @@ def test_the_approved_ci_job_takes_the_tool_from_the_environment_of_the_base() -
 
 
 def test_the_copy_step_copies_the_installed_tool_with_the_workflow_it_places(tmp_path: Path) -> None:
-    subprocess.run([sys.executable, "-P", "-c", COPY_CODE, str(tmp_path)], check=True, cwd=tmp_path)
+    source = {**os.environ, "PYTHONPATH": str(TEMPLATE_ROOT / "src")}
+    subprocess.run([sys.executable, "-P", "-c", COPY_CODE, str(tmp_path)], check=True, cwd=tmp_path, env=source)
     copied = tmp_path / "mechanized_agent_dev"
     assert (copied / "cli.py").is_file()
     assert (copied / scaffold.WORKFLOW_SOURCE).read_text(encoding="utf-8") == read(WORKFLOW)
