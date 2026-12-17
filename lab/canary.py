@@ -1348,6 +1348,30 @@ CANARIES = (
         by_name("C++ に、lint を黙らせるコメントを足す"),
         BYPASSED,
     ),
+    Canary(
+        "C++ のテストを弱める変更を通す",
+        "checks/cpp_test_guards.py",
+        "        if weaker",
+        "        if False",
+        by_name("C++ のテストの確認を、値を見ない形に弱める"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ のテストの登録の減りを数えない",
+        "checks/cpp_test_guards.py",
+        '        return Strength(registered=len(REGISTERED.findall(re.sub(r"#[^\\n]*", "", source))))',
+        "        return Strength()",
+        by_name("C++ のテストを、登録から外す"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ のテストの実行の設定の変更を通す",
+        "checks/cpp_test_guards.py",
+        "    if not hits:",
+        "    if True:",
+        by_name("C++ のテストに、失敗を合格にする設定を足す"),
+        BYPASSED,
+    ),
 )
 
 
