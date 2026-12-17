@@ -1,9 +1,11 @@
 from dataclasses import replace
 from pathlib import Path
 
-from mechanized_agent_dev import kit, project, scope
+from mechanized_agent_dev import cpp, kit, project, scope
 from mechanized_agent_dev.checks import (
     agent_settings,
+    cpp_build,
+    cpp_comments,
     language_scope,
     ledger,
     lesson_format,
@@ -37,7 +39,24 @@ PYTHON = kit.Kit(
     ),
 )
 
-KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON}
+NOT_BUILT = "まだ作っていない。C++ のテストを変える変更は、人が差分を読んで確かめる"
+CPP = kit.Kit(
+    "cpp",
+    cpp.SUFFIXES,
+    (
+        kit.has("format", cpp_build.FORMAT_NAME, cpp_build.run_format),
+        kit.has("lint", cpp_build.LINT_NAME, cpp_build.run_lint),
+        kit.has("types", cpp_build.BUILD_NAME, cpp_build.run_build),
+        kit.has("comments", cpp_comments.NAME, cpp_comments.run),
+        kit.has("tests", cpp_build.TESTS_NAME, cpp_build.run_tests),
+        kit.lacks("test-settings", NOT_BUILT),
+        kit.lacks("test-strength", NOT_BUILT),
+        kit.lacks("test-first", NOT_BUILT),
+        kit.lacks("mutation", NOT_BUILT),
+    ),
+)
+
+KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON, CPP.language: CPP}
 
 
 def suffixes() -> dict[str, frozenset[str]]:

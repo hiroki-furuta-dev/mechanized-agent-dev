@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from lab import handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
+from lab import cpp, handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
 from lab import repo as lab
 from mechanized_agent_dev import checks, cli, kit
 from mechanized_agent_dev import hooks as entry_hooks
@@ -113,7 +113,7 @@ def test_the_table_names_each_kind_with_its_check_or_the_reason_it_is_absent() -
 
 
 def test_a_registered_kit_is_all_a_new_language_needs(bare: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(checks.KITS, OTHER, COMPLETE)
+    monkeypatch.setattr(checks, "KITS", {"python": checks.PYTHON, OTHER: COMPLETE})
     settings = Config(None, (), languages=(("calc.py", "python"), ("tests/", "python"), ("native/", OTHER)))
     bare.write("native/one.oth", "x\n")
     chosen = checks.selected(settings)
@@ -139,7 +139,7 @@ def test_a_language_without_fast_checks_does_not_trigger_the_checks_after_an_edi
 
 
 def test_the_table_marks_the_whole_repository_and_languages_not_in_use(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(checks.KITS, OTHER, COMPLETE)
+    monkeypatch.setattr(checks, "KITS", {"python": checks.PYTHON, OTHER: COMPLETE})
     lines = cli.language_table(Config("python", ()))
     assert lines[0] == "python 場所: 全体" and lines[10] == f"{OTHER} 場所: 割り当てなし" and len(lines) == 20
 
@@ -166,7 +166,8 @@ def test_the_languages_command_prints_the_table(
     monkeypatch.chdir(bare.path)
     assert cli.main(["languages"]) == 0
     printed = capsys.readouterr().out.splitlines()
-    assert printed[0] == "python 場所: 全体" and printed[1:] == list(kit.table(checks.PYTHON))
+    assert printed[0] == "python 場所: 全体" and printed[1:10] == list(kit.table(checks.PYTHON))
+    assert printed[10] == "cpp 場所: 割り当てなし" and printed[11:] == list(kit.table(checks.CPP))
 
 
 def test_every_check_of_every_registered_language_has_a_scenario_it_must_stop() -> None:
@@ -181,6 +182,7 @@ def test_every_check_of_every_registered_language_has_a_scenario_it_must_stop() 
         *install.SCENARIOS,
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
+        *cpp.SCENARIOS,
     )
     stopped = {name for scenario in planned for name in scenario.stoppers}
     missing = [name for found in checks.KITS.values() for name in found.checks() if name not in stopped]

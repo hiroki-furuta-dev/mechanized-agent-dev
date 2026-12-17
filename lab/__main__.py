@@ -8,6 +8,7 @@ from pathlib import Path
 from lab import (
     agent,
     canary,
+    cpp,
     handoff,
     hooks,
     install,
@@ -64,6 +65,7 @@ def main() -> int:
         *install.SCENARIOS,
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
+        *cpp.SCENARIOS,
         *remote.SCENARIOS,
         *agent.scenarios(),
     )

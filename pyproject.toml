@@ -8,6 +8,14 @@ dependencies = [
     "ruff>=0.17.6",
 ]
 
+[project.optional-dependencies]
+cpp = [
+    "clang-format>=21",
+    "clang-tidy>=21",
+    "cmake>=3.28",
+    "ninja>=1.11",
+]
+
 [project.scripts]
 mad = "mechanized_agent_dev.cli:main"
 
@@ -16,6 +24,10 @@ dev = [
     "pytest>=9",
     "prek>=0.6",
     "pytest-xdist>=3",
+    "clang-format>=21",
+    "clang-tidy>=21",
+    "cmake>=3.28",
+    "ninja>=1.11",
 ]
 
 [build-system]

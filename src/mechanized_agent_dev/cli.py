@@ -7,14 +7,29 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, hooks, init, kit, lessons, remote, scope, stop, tools
-from mechanized_agent_dev.checks import ledger, python_lint
+from mechanized_agent_dev import (
+    boundary,
+    checks,
+    config,
+    cpp,
+    gitio,
+    hooks,
+    init,
+    kit,
+    lessons,
+    remote,
+    scope,
+    stop,
+    tools,
+)
+from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
 PYTHON = "python"
+CPP = "cpp"
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
@@ -95,7 +110,9 @@ def parser() -> argparse.ArgumentParser:
         help="検査のコマンドが書く JUnit の XML。指定すると、合格したテストの数を件数にする。NAME より前に書く",
     )
     distant.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="実行する検査のコマンド")
-    commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
+    commands.add_parser(
+        "format", help="Python と C++ のファイルの書式を直す(Python は import の並びを含む。意味は変えない)"
+    )
     start = commands.add_parser(
         "init",
         help="このリポジトリに、検査を呼ぶための設定を置く",
@@ -156,16 +173,32 @@ def options(argv: Sequence[str] | None) -> Options:
     )
 
 
-def format_files(root: Path) -> int:
-    files = scope.owned(config.load(root), PYTHON, tools.files(root, "*.py"))
-    if not files:
-        print("Python のファイルが無い")
-        return 0
+def format_python(root: Path, files: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
     settings = python_lint.config_args()
     sort_code, sort_lines = tools.module(root, "ruff", "check", *settings, "--select", "I", "--fix", "--", *files)
     code, lines = tools.module(root, "ruff", "format", *settings, "--", *files)
-    print("\n".join((*sort_lines, *lines)))
-    return 0 if code == 0 and sort_code == 0 else 1
+    return max(code, sort_code) == 0, (*sort_lines, *lines)
+
+
+def format_cpp(root: Path, files: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
+    absent = cpp.missing("clang-format")
+    if absent is not None:
+        return False, (absent,)
+    code, lines = cpp.run([str(cpp.tool("clang-format")), "-i", *cpp_build.style_args(), "--", *files], root)
+    return code == 0, (*lines, f"C++ のファイル {len(files)} 件の書式を直した") if code == 0 else lines
+
+
+def format_files(root: Path) -> int:
+    loaded = config.load(root)
+    python = scope.owned(loaded, PYTHON, tools.files(root, "*.py"))
+    native = scope.owned(loaded, CPP, tools.files(root, *cpp.PATTERNS))
+    if not python and not native:
+        print("書式を直すファイルが無い")
+        return 0
+    results = [format_python(root, python)] if python else []
+    results.extend([format_cpp(root, native)] if native else [])
+    print("\n".join(line for _ok, lines in results for line in lines))
+    return 0 if all(ok for ok, _lines in results) else 1
 
 
 def language_table(loaded: Config) -> list[str]:

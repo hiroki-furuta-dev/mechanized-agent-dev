@@ -2,7 +2,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, remote, stop
+from lab import cpp, handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, remote, stop
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -33,6 +33,8 @@ def by_name(name: str) -> Scenario:
             *install.SCENARIOS,
             *mutation.SCENARIOS,
             *languages.SCENARIOS,
+            *cpp.SCENARIOS,
+            *cpp.SCENARIOS,
             *remote.SCENARIOS,
         )
         if scenario.name == name
@@ -1304,6 +1306,46 @@ CANARIES = (
         '        entry: hashlib.sha256(gitio.index_entries(root, entry).encode("utf-8")).hexdigest() for entry in sorted(inputs)',
         '        entry: hashlib.sha256(gitio.index_entries(root, "pyproject.toml").encode("utf-8")).hexdigest() for entry in sorted(inputs)',
         by_name("結果を記録した後で、入力の場所にファイルを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ のビルドに入っていないソースを見ない",
+        "checks/cpp_build.py",
+        "    if outside:",
+        "    if False:",
+        by_name("C++ に、ビルドに入れないソースを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "clang-tidy の指摘を通す",
+        "checks/cpp_build.py",
+        "        messages.extend(lines if code != 0 else ())",
+        "        messages.extend(())",
+        by_name("C++ に、lint だけが指摘する変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ のテストの失敗を通す",
+        "checks/cpp_build.py",
+        "        messages.extend(lines if code != 0 or counted is None else ())",
+        "        messages.extend(lines if counted is None else ())",
+        by_name("C++ に、テストが落ちる変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ の書式の崩れを通す",
+        "checks/cpp_build.py",
+        "    if code != 0:\n        return Result(FORMAT_NAME, False, len(files), (*lines, FORMAT_FIX))",
+        "    if False:\n        return Result(FORMAT_NAME, False, len(files), (*lines, FORMAT_FIX))",
+        by_name("C++ に、書式の崩れた変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C++ のコメントを通す",
+        "checks/cpp_comments.py",
+        "    if messages:",
+        "    if False:",
+        by_name("C++ に、lint を黙らせるコメントを足す"),
         BYPASSED,
     ),
 )
