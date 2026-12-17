@@ -61,10 +61,7 @@ def run(arguments: list[str], cwd: Path) -> tuple[int, tuple[str, ...]]:
     return proc.returncode, tools.head((proc.stdout + proc.stderr).strip().splitlines())
 
 
-def build(context: Context, home: str) -> Build:
-    key = (context.root, home)
-    if key in built:
-        return built[key]
+def assemble(source: Path) -> Build:
     cmake, ninja = tool("cmake"), tool("ninja")
     directory = Path(tempfile.mkdtemp(prefix="mad-cpp-"))
     atexit.register(shutil.rmtree, directory, ignore_errors=True)
@@ -72,7 +69,7 @@ def build(context: Context, home: str) -> Build:
         [
             str(cmake),
             "-S",
-            str(context.root / home),
+            str(source),
             "-B",
             str(directory),
             "-G",
@@ -82,11 +79,17 @@ def build(context: Context, home: str) -> Build:
             "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
             f"-DCMAKE_PROJECT_INCLUDE={setting('warnings.cmake')}",
         ],
-        context.root,
+        source,
     )
     if code == 0:
-        code, lines = run([str(cmake), "--build", str(directory)], context.root)
-    built[key] = Build(directory, code == 0, lines)
+        code, lines = run([str(cmake), "--build", str(directory)], source)
+    return Build(directory, code == 0, lines)
+
+
+def build(context: Context, home: str) -> Build:
+    key = (context.root, home)
+    if key not in built:
+        built[key] = assemble(context.root / home)
     return built[key]
 
 
