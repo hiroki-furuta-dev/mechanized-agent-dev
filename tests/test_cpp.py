@@ -362,3 +362,18 @@ def test_a_cmake_project_file_is_not_a_stray_document() -> None:
         False,
         True,
     ]
+
+
+def test_format_adds_no_comment_that_the_comment_check_would_stop(
+    native: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loose = scenarios.NAMESPACED.replace("{ return pair.left + pair.right; }", "{return pair.left+pair.right;}")
+    native.write("native/src/scale.cpp", loose)
+    monkeypatch.chdir(native.path)
+    assert judged(native, cpp_build.FORMAT_NAME)[0] is False
+    assert cli.main(["format"]) == 0
+    assert (native.path / "native/src/scale.cpp").read_text(encoding="utf-8") == scenarios.NAMESPACED
+    assert "//" not in scenarios.NAMESPACED and "namespace {" in scenarios.NAMESPACED
+    for name in (cpp_build.FORMAT_NAME, cpp_comments.NAME, cpp_build.BUILD_NAME, cpp_build.LINT_NAME):
+        assert judged(native, name)[0] is True
+    assert judged(native, cpp_build.TESTS_NAME) == (True, 2, "")
