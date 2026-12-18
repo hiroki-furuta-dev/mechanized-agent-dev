@@ -57,6 +57,22 @@ int twice(int value) {
     return note.empty() ? scale : value + value;
 }
 """
+NAMESPACED = """\
+#include "scale.hpp"
+
+namespace {
+
+struct Pair {
+    int left;
+    int right;
+};
+
+int sum(Pair pair) { return pair.left + pair.right; }
+
+}
+
+int twice(int value) { return sum({value, value}); }
+"""
 UNUSED = SOURCE.replace("{ return value + value; }", "{\n    int spare = 3;\n    return value + value;\n}")
 LOOSE = SOURCE.replace("{ return value + value; }", "{\n    int doubled = value + value;\n    return doubled;\n}")
 WRONG = SOURCE.replace("return value + value", "return value > 3 ? value * 3 : value + value")
@@ -97,6 +113,7 @@ SCENARIOS = (
         },
     ),
     native("C++ の文字列と数値の中に、コメントに見える文字を書く", ALLOW, {"native/src/scale.cpp": LITERALS}),
+    native("C++ に、名前空間と、名前を書かない初期化を使う", ALLOW, {"native/src/scale.cpp": NAMESPACED}),
     native("C++ に、警告の出る変更を入れる", BLOCK, {"native/src/scale.cpp": UNUSED}, BUILD),
     native("C++ に、lint だけが指摘する変更を入れる", BLOCK, {"native/src/scale.cpp": LOOSE}, LINT),
     native("C++ に、テストが落ちる変更を入れる", BLOCK, {"native/src/scale.cpp": WRONG}, TESTS),
