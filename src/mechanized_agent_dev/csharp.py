@@ -27,7 +27,7 @@ STRICT = (
     "-p:UseSharedCompilation=false",
     "-p:Nullable=enable",
     "-p:EnableNETAnalyzers=true",
-    "-p:AnalysisLevel=latest-all",
+    "-p:AnalysisLevel=8.0-all",
     "-p:EnforceCodeStyleInBuild=true",
     "-consoleloggerparameters:NoSummary",
 )

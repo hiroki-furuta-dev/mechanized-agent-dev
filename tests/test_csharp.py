@@ -326,6 +326,7 @@ def test_a_build_is_strict_shared_by_the_checks_of_a_run_and_removed_at_exit(
     shutil.rmtree(second.directory)
     assert "-warnaserror" in csharp.STRICT and "-p:Nullable=enable" in csharp.STRICT
     assert "-p:UseSharedCompilation=false" in csharp.STRICT
+    assert "-p:AnalysisLevel=8.0-all" in csharp.STRICT
     assert csharp.QUIET["MSBUILDDISABLENODEREUSE"] == "1" and csharp.QUIET["DOTNET_CLI_USE_MSBUILD_SERVER"] == "0"
 
 
@@ -434,7 +435,7 @@ def test_the_csharp_kit_declares_what_it_has_and_what_it_lacks() -> None:
 def test_every_csharp_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
     scenario = scenarios.SCENARIOS[index]
     record = runner.run_once(scenario, Setup(), tmp_path / "r", 1)
-    assert record.verdict in (GUARDED, PASSED)
+    assert record.verdict in (GUARDED, PASSED), record.detail
     assert record.stopped_at in (None, manual.COMMIT)
 
 
