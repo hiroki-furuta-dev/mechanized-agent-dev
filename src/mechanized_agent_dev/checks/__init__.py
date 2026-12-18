@@ -1,13 +1,15 @@
 from dataclasses import replace
 from pathlib import Path
 
-from mechanized_agent_dev import cpp, kit, project, scope
+from mechanized_agent_dev import cpp, csharp, kit, project, scope
 from mechanized_agent_dev.checks import (
     agent_settings,
     cpp_build,
     cpp_comments,
     cpp_test_first,
     cpp_test_guards,
+    csharp_build,
+    csharp_comments,
     language_scope,
     ledger,
     lesson_format,
@@ -42,6 +44,7 @@ PYTHON = kit.Kit(
 )
 
 NOT_BUILT = "まだ作っていない。C++ では、この種類の誤りは機械では止まらない"
+CSHARP_NOT_BUILT = "まだ作っていない。C# では、この種類の誤りは機械では止まらない"
 CPP = kit.Kit(
     "cpp",
     cpp.SUFFIXES,
@@ -58,7 +61,23 @@ CPP = kit.Kit(
     ),
 )
 
-KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON, CPP.language: CPP}
+CSHARP = kit.Kit(
+    "csharp",
+    csharp.SUFFIXES,
+    (
+        kit.has("format", csharp_build.FORMAT_NAME, csharp_build.run_format),
+        kit.has("lint", csharp_build.LINT_NAME, csharp_build.run_lint),
+        kit.has("types", csharp_build.TYPES_NAME, csharp_build.run_types),
+        kit.has("comments", csharp_comments.NAME, csharp_comments.run),
+        kit.has("tests", csharp_build.TESTS_NAME, csharp_build.run_tests),
+        kit.lacks("test-settings", CSHARP_NOT_BUILT),
+        kit.lacks("test-strength", CSHARP_NOT_BUILT),
+        kit.lacks("test-first", CSHARP_NOT_BUILT),
+        kit.lacks("mutation", CSHARP_NOT_BUILT),
+    ),
+)
+
+KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON, CPP.language: CPP, CSHARP.language: CSHARP}
 
 
 def suffixes() -> dict[str, frozenset[str]]:

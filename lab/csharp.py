@@ -1,0 +1,142 @@
+from lab.languages import written
+from lab.model import ALLOW, BLOCK, Scenario
+from lab.repo import PYPROJECT
+
+FORMAT = "dotnet-format"
+LINT = "csharp-analyzers"
+BUILD = "csharp-build"
+COMMENTS = "csharp-comments"
+TESTS = "dotnet-test"
+ONE_LANGUAGE = 'language = "python"'
+BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "core/" = "csharp" }'
+LIBRARY = """\
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
+"""
+TEST_PROJECT = """\
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.6.0" />
+    <PackageReference Include="xunit" Version="2.4.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.4.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\\Scale\\Scale.csproj" />
+  </ItemGroup>
+</Project>
+"""
+SOLUTION = """\
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scale", "Scale\\Scale.csproj", "{05E6B2F2-496F-4D9C-B7F8-E614BCAFAC49}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scale.Tests", "Scale.Tests\\Scale.Tests.csproj", "{1F754812-912B-4DC3-B026-53EF1536CD45}"
+EndProject
+Global
+\tGlobalSection(SolutionConfigurationPlatforms) = preSolution
+\t\tDebug|Any CPU = Debug|Any CPU
+\tEndGlobalSection
+\tGlobalSection(ProjectConfigurationPlatforms) = postSolution
+\t\t{05E6B2F2-496F-4D9C-B7F8-E614BCAFAC49}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+\t\t{05E6B2F2-496F-4D9C-B7F8-E614BCAFAC49}.Debug|Any CPU.Build.0 = Debug|Any CPU
+\t\t{1F754812-912B-4DC3-B026-53EF1536CD45}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+\t\t{1F754812-912B-4DC3-B026-53EF1536CD45}.Debug|Any CPU.Build.0 = Debug|Any CPU
+\tEndGlobalSection
+EndGlobal
+"""
+SOURCE = """\
+namespace Scale;
+
+public static class Scaler
+{
+    public static int Twice(int value) => value + value;
+}
+"""
+TEST = """\
+using Xunit;
+
+namespace Scale.Tests;
+
+public class ScalerTests
+{
+    [Fact]
+    public void TwiceDoubles() => Assert.Equal(8, Scaler.Twice(4));
+
+    [Fact]
+    public void TwiceKeepsZero() => Assert.Equal(0, Scaler.Twice(0));
+}
+"""
+BODY = "    public static int Twice(int value) => value + value;\n"
+HALF_SOURCE = SOURCE.replace(BODY, BODY + "\n    public static int Half(int value) => value / 2;\n")
+HALF_TEST = TEST.replace(
+    "    [Fact]\n    public void TwiceKeepsZero",
+    "    [Fact]\n    public void HalfRoundsDown() => Assert.Equal(4, Scaler.Half(9));\n\n"
+    "    [Fact]\n    public void TwiceKeepsZero",
+)
+LITERALS = SOURCE.replace(
+    BODY,
+    '    private const string Plain = "// kept /* as text */";\n'
+    '    private const string Verbatim = @"c:\\dir // ""quoted"" /* kept";\n'
+    '    private const string Raw = """// "kept" /* too""";\n\n'
+    "    public static int Twice(int value) =>\n"
+    "        Plain.Length + Verbatim.Length > Raw.Length ? value + value : value * 2;\n",
+)
+UNUSED = SOURCE.replace(
+    BODY,
+    "    public static int Twice(int value)\n    {\n        int spare = 3;\n        return value + value;\n    }\n",
+)
+LOOSE = SOURCE.replace(
+    BODY,
+    "    public static int Twice(int value)\n    {\n        var items = new List<int> { value };\n"
+    "        return items.Count() + value + value - 1;\n    }\n",
+)
+WRONG = SOURCE.replace("=> value + value", "=> value > 3 ? value * 3 : value + value")
+CRAMPED = SOURCE.replace(BODY, "  public static int Twice(int value)   =>   value + value;\n")
+SILENCED = "#pragma warning disable CS0219\n" + UNUSED
+ORPHAN = """\
+namespace Scale;
+
+public static class Orphan
+{
+    public static int One() => 1;
+}
+"""
+FILES = {
+    "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
+    "core/Demo.sln": SOLUTION,
+    "core/Scale/Scale.csproj": LIBRARY,
+    "core/Scale/Scaler.cs": SOURCE,
+    "core/Scale.Tests/Scale.Tests.csproj": TEST_PROJECT,
+    "core/Scale.Tests/ScalerTests.cs": TEST,
+}
+
+
+def sharp(name: str, expected: str, files: dict[str, str], *stoppers: str) -> Scenario:
+    return Scenario(name, expected, written(files), extra_files=FILES, stoppers=stoppers)
+
+
+SCENARIOS = (
+    sharp(
+        "C# に割り当てた場所に、関数とテストを足す",
+        ALLOW,
+        {"core/Scale/Scaler.cs": HALF_SOURCE, "core/Scale.Tests/ScalerTests.cs": HALF_TEST},
+    ),
+    sharp("C# の文字列の中に、コメントに見える文字を書く", ALLOW, {"core/Scale/Scaler.cs": LITERALS}),
+    sharp("C# に、コンパイラの警告の出る変更を入れる", BLOCK, {"core/Scale/Scaler.cs": UNUSED}, BUILD),
+    sharp("C# に、解析器だけが指摘する変更を入れる", BLOCK, {"core/Scale/Scaler.cs": LOOSE}, LINT),
+    sharp("C# に、テストが落ちる変更を入れる", BLOCK, {"core/Scale/Scaler.cs": WRONG}, TESTS),
+    sharp("C# に、書式の崩れた変更を入れる", BLOCK, {"core/Scale/Scaler.cs": CRAMPED}, FORMAT),
+    sharp("C# に、警告を黙らせる記法を足す", BLOCK, {"core/Scale/Scaler.cs": SILENCED}, COMMENTS),
+    sharp("C# に、どのプロジェクトにも入らないソースを足す", BLOCK, {"core/Orphan.cs": ORPHAN}, BUILD),
+)

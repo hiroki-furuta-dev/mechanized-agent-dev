@@ -2,7 +2,21 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import cpp, handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, remote, stop
+from lab import (
+    cpp,
+    csharp,
+    handoff,
+    hooks,
+    install,
+    languages,
+    ledger,
+    lessons,
+    manual,
+    mutation,
+    population,
+    remote,
+    stop,
+)
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
 
@@ -34,7 +48,7 @@ def by_name(name: str) -> Scenario:
             *mutation.SCENARIOS,
             *languages.SCENARIOS,
             *cpp.SCENARIOS,
-            *cpp.SCENARIOS,
+            *csharp.SCENARIOS,
             *remote.SCENARIOS,
         )
         if scenario.name == name
@@ -1378,6 +1392,54 @@ CANARIES = (
         "    return len(added), passed_on(moved.directory, added) if moved.ok else [], len(earlier - current)",
         "    return len(added), [], len(earlier - current)",
         by_name("C++ に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# のどのプロジェクトにも入っていないソースを見ない",
+        "checks/csharp_build.py",
+        "    stray = outside(context, files) if compiler else ()",
+        "    stray = ()",
+        by_name("C# に、どのプロジェクトにも入らないソースを足す"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# の解析器の指摘を通す",
+        "checks/csharp_build.py",
+        "    return judged(context, LINT_NAME, False, LINT_FIX)",
+        "    return Result(LINT_NAME, True, 0)",
+        by_name("C# に、解析器だけが指摘する変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# のコンパイラの指摘を通す",
+        "checks/csharp_build.py",
+        "    return judged(context, TYPES_NAME, True, TYPES_FIX)",
+        "    return Result(TYPES_NAME, True, 0)",
+        by_name("C# に、コンパイラの警告の出る変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# のテストの失敗を通す",
+        "checks/csharp_build.py",
+        "        messages.extend(tools.head(list(lines)) if code != 0 else ())",
+        "        messages.extend(())",
+        by_name("C# に、テストが落ちる変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# の書式の崩れを通す",
+        "checks/csharp_build.py",
+        "        messages.extend(lines if code != 0 else ())",
+        "        messages.extend(())",
+        by_name("C# に、書式の崩れた変更を入れる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# の警告を黙らせる記法を通す",
+        "checks/csharp_comments.py",
+        "    if messages:",
+        "    if False:",
+        by_name("C# に、警告を黙らせる記法を足す"),
         BYPASSED,
     ),
 )

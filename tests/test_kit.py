@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from lab import cpp, handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
+from lab import cpp, csharp, handoff, hooks, install, languages, ledger, lessons, manual, mutation, population, stop
 from lab import repo as lab
 from mechanized_agent_dev import checks, cli, kit
 from mechanized_agent_dev import hooks as entry_hooks
@@ -167,7 +167,8 @@ def test_the_languages_command_prints_the_table(
     assert cli.main(["languages"]) == 0
     printed = capsys.readouterr().out.splitlines()
     assert printed[0] == "python 場所: 全体" and printed[1:10] == list(kit.table(checks.PYTHON))
-    assert printed[10] == "cpp 場所: 割り当てなし" and printed[11:] == list(kit.table(checks.CPP))
+    assert printed[10] == "cpp 場所: 割り当てなし" and printed[11:20] == list(kit.table(checks.CPP))
+    assert printed[20] == "csharp 場所: 割り当てなし" and printed[21:] == list(kit.table(checks.CSHARP))
 
 
 def test_every_check_of_every_registered_language_has_a_scenario_it_must_stop() -> None:
@@ -183,6 +184,7 @@ def test_every_check_of_every_registered_language_has_a_scenario_it_must_stop() 
         *mutation.SCENARIOS,
         *languages.SCENARIOS,
         *cpp.SCENARIOS,
+        *csharp.SCENARIOS,
     )
     stopped = {name for scenario in planned for name in scenario.stoppers}
     missing = [name for found in checks.KITS.values() for name in found.checks() if name not in stopped]

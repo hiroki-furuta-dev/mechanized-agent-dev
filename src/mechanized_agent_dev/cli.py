@@ -12,6 +12,7 @@ from mechanized_agent_dev import (
     checks,
     config,
     cpp,
+    csharp,
     gitio,
     hooks,
     init,
@@ -30,6 +31,7 @@ ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
 PYTHON = "python"
 CPP = "cpp"
+CSHARP = "csharp"
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
@@ -188,15 +190,30 @@ def format_cpp(root: Path, files: tuple[str, ...]) -> tuple[bool, tuple[str, ...
     return code == 0, (*lines, f"C++ のファイル {len(files)} 件の書式を直した") if code == 0 else lines
 
 
+def format_csharp(root: Path, targets: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
+    absent = csharp.missing()
+    if absent is not None:
+        return False, (absent,)
+    results = [csharp.whitespace(root, target, False) for target in targets]
+    lines = tuple(line for _code, found in results for line in found)
+    ok = all(code == 0 for code, _found in results)
+    return ok, (*lines, f"C# のプロジェクト {len(targets)} 件の書式を直した") if ok else lines
+
+
 def format_files(root: Path) -> int:
     loaded = config.load(root)
     python = scope.owned(loaded, PYTHON, tools.files(root, "*.py"))
     native = scope.owned(loaded, CPP, tools.files(root, *cpp.PATTERNS))
-    if not python and not native:
+    sharp = csharp.chosen(
+        scope.owned(loaded, CSHARP, tools.files(root, *csharp.SOLUTIONS)),
+        scope.owned(loaded, CSHARP, tools.files(root, *csharp.PROJECTS)),
+    )
+    if not python and not native and not sharp:
         print("書式を直すファイルが無い")
         return 0
     results = [format_python(root, python)] if python else []
     results.extend([format_cpp(root, native)] if native else [])
+    results.extend([format_csharp(root, sharp)] if sharp else [])
     print("\n".join(line for _ok, lines in results for line in lines))
     return 0 if all(ok for ok, _lines in results) else 1
 
