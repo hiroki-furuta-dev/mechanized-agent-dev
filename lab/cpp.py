@@ -10,6 +10,7 @@ TESTS = "ctest"
 STRENGTH = "cpp-test-strength"
 SETTINGS = "cpp-test-settings"
 FIRST = "cpp-test-first"
+MUTATION = "cpp-mutation"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "native/" = "cpp" }'
 PROJECT = """\
@@ -88,6 +89,12 @@ THIRD = (
     + "add_executable(six_test tests/six_test.cpp)\ntarget_link_libraries(six_test scale)\n"
     + "add_test(NAME six_test COMMAND six_test)\n"
 )
+BOUNDED_HEADER = HEADER + "int bounded(int value);\n"
+BOUNDED_SOURCE = SOURCE + "\nint bounded(int value) { return value > 100 ? 100 : value; }\n"
+BOUNDED_LOW_TEST = TEST.replace("twice(4) == 8", "twice(4) == 8 && bounded(5) == 5")
+BOUNDED_TEST = TEST.replace(
+    "twice(4) == 8", "twice(4) == 8 && bounded(5) == 5 && bounded(100) == 100 && bounded(101) == 100"
+)
 FILES = {
     "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
     "native/CMakeLists.txt": PROJECT,
@@ -153,5 +160,24 @@ SCENARIOS = (
         BLOCK,
         {"native/CMakeLists.txt": INVERTED, "native/src/scale.cpp": WRONG},
         SETTINGS,
+    ),
+    native(
+        "C++ に、テストが境目まで確かめる関数を足す",
+        ALLOW,
+        {
+            "native/src/scale.hpp": BOUNDED_HEADER,
+            "native/src/scale.cpp": BOUNDED_SOURCE,
+            "native/tests/scale_test.cpp": BOUNDED_TEST,
+        },
+    ),
+    native(
+        "C++ に、テストが境目を確かめない関数を足す",
+        BLOCK,
+        {
+            "native/src/scale.hpp": BOUNDED_HEADER,
+            "native/src/scale.cpp": BOUNDED_SOURCE,
+            "native/tests/scale_test.cpp": BOUNDED_LOW_TEST,
+        },
+        MUTATION,
     ),
 )

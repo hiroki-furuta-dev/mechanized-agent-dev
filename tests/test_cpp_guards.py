@@ -233,4 +233,4 @@ def test_the_cpp_kit_has_the_two_guards() -> None:
     names = checks.CPP.checks()
     assert names[guards.SETTINGS_NAME] is guards.run_settings and names[guards.STRENGTH_NAME] is guards.run_strength
     assert (guards.SETTINGS_NAME, guards.STRENGTH_NAME) == ("cpp-test-settings", "cpp-test-strength")
-    assert [slot.kind for slot in checks.CPP.slots if slot.absent][-1:] == ["mutation"]
+    assert [slot.kind for slot in checks.CPP.slots if slot.absent] == []

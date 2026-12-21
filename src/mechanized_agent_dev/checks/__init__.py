@@ -6,6 +6,7 @@ from mechanized_agent_dev.checks import (
     agent_settings,
     cpp_build,
     cpp_comments,
+    cpp_mutation,
     cpp_test_first,
     cpp_test_guards,
     csharp_build,
@@ -45,7 +46,6 @@ PYTHON = kit.Kit(
     ),
 )
 
-NOT_BUILT = "まだ作っていない。C++ では、この種類の誤りは機械では止まらない"
 CSHARP_NOT_BUILT = "まだ作っていない。C# では、この種類の誤りは機械では止まらない"
 CPP = kit.Kit(
     "cpp",
@@ -59,7 +59,7 @@ CPP = kit.Kit(
         kit.has("test-settings", cpp_test_guards.SETTINGS_NAME, cpp_test_guards.run_settings),
         kit.has("test-strength", cpp_test_guards.STRENGTH_NAME, cpp_test_guards.run_strength),
         kit.has("test-first", cpp_test_first.NAME, cpp_test_first.run),
-        kit.lacks("mutation", NOT_BUILT),
+        kit.has("mutation", cpp_mutation.NAME, cpp_mutation.run),
     ),
 )
 
