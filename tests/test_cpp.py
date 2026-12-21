@@ -304,7 +304,7 @@ def test_the_cpp_kit_declares_what_it_has_and_what_it_lacks() -> None:
     assert checks.KITS["cpp"] is checks.CPP and checks.CPP.suffixes == cpp.SUFFIXES
     assert list(checks.CPP.checks())[:5] == ["clang-format", "clang-tidy", "cpp-build", "cpp-comments", "ctest"]
     lacking = [slot.kind for slot in checks.CPP.slots if slot.absent]
-    assert lacking[-1:] == ["mutation"]
+    assert lacking == []
     assert checks.CPP.fast() == frozenset()
     assert cpp.SUFFIXES == {".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx", ".h"}
 

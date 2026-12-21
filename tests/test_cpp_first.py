@@ -123,4 +123,4 @@ def test_a_step_outside_the_language_or_without_tools_is_skipped(
 
 def test_the_cpp_kit_has_the_test_first_check() -> None:
     assert checks.CPP.checks()[first.NAME] is first.run and first.NAME == "cpp-test-first"
-    assert [slot.kind for slot in checks.CPP.slots if slot.absent] == ["mutation"]
+    assert [slot.kind for slot in checks.CPP.slots if slot.absent] == []
