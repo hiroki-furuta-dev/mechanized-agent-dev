@@ -445,3 +445,96 @@ def test_csharp_scenarios_cover_both_expectations_and_every_check() -> None:
     assert [scenario.expected for scenario in scenarios.SCENARIOS].count(ALLOW) >= 2
     stopped = {name for scenario in scenarios.SCENARIOS if scenario.expected == BLOCK for name in scenario.stoppers}
     assert stopped == set(checks.CSHARP.checks())
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "expected"),
+    [
+        ("a/A.csproj", "<Project>\n  <NoWarn>CS0219</NoWarn>\n</Project>\n", [2]),
+        ("a/A.csproj", "<Project>\n<!--\n<NoWarn>x</NoWarn>\n-->\n<WarningLevel>0</WarningLevel>\n</Project>\n", [5]),
+        ("Directory.Build.props", "<nowarn>1</nowarn>\n<WarningsNotAsErrors>CS1</WarningsNotAsErrors>\n", [1, 2]),
+        ("a.targets", "<RunAnalyzers>false</RunAnalyzers>\n<RunAnalyzersDuringBuild> False </x>\n", [1, 2]),
+        ("a.csproj", "<RunAnalyzers>true</RunAnalyzers>\n<EnableNETAnalyzers>true</EnableNETAnalyzers>\n", []),
+        ("a.csproj", "<EnableNETAnalyzers>false</x>\n<EnforceCodeStyleInBuild>false</x>\n", [1, 2]),
+        ("a.csproj", "<TreatWarningsAsErrors>false</x>\n<TreatWarningsAsErrors>true</x>\n", [1]),
+        ("a.csproj", "<AnalysisMode>None</x>\n<AnalysisModePerformance>None</x>\n<AnalysisLevel>5</x>\n", [1, 2, 3]),
+        ("a.csproj", "<CodeAnalysisRuleSet>a.ruleset</CodeAnalysisRuleSet>\n", [1]),
+        ("a.csproj", "<Nullable>enable</Nullable>\n<Nullable>disable</Nullable>\n<Nullable> warnings</x>\n", [2, 3]),
+        ("a.csproj", "<Nullable>annotations</Nullable>\n<NoWarning>x</NoWarning>\n", [1]),
+        ("a.csproj", "dotnet_diagnostic.CA1.severity = none\n", []),
+        (".editorconfig", "[*.cs]\ndotnet_diagnostic.CA1829.severity = none\n", [2]),
+        (
+            ".editorconfig",
+            "  dotnet_diagnostic.CA1.severity=silent\ndotnet_diagnostic.CA2.severity = suggestion\n",
+            [1, 2],
+        ),
+        (".editorconfig", "dotnet_diagnostic.CA1.severity = error\ndotnet_diagnostic.CA2.severity = warning\n", []),
+        (".editorconfig", "dotnet_analyzer_diagnostic.severity = none\n", [1]),
+        (".editorconfig", "dotnet_analyzer_diagnostic.category-Performance.severity = NONE\n", [1]),
+        (".editorconfig", "# dotnet_diagnostic.CA1.severity = none\ngenerated_code = true\n", [2]),
+        (".editorconfig", "generated_code = false\nindent_size = 4\n<NoWarn>x</NoWarn>\n", []),
+        ("a/.globalconfig", "is_global = true\ndotnet_diagnostic.CA1.severity = none\n", [2]),
+        (
+            "a.ruleset",
+            '<Rule Id="CA1" Action="None" />\n<Rule Id="CA2" Action="Error" />\n<Rule Action="Info" />\n',
+            [1, 3],
+        ),
+        ("a.ruleset", '<Rule Id="CA1" Action = "Hidden" />\n', [1]),
+    ],
+)
+def test_lines_that_quiet_the_compiler_or_the_analyzers_are_found(name: str, source: str, expected: list[int]) -> None:
+    assert csharp_comments.quieting(name, source) == expected
+
+
+def test_settings_that_govern_owned_sources_are_read(sharp: lab.Repo) -> None:
+    sources = ("core/Scale/Scaler.cs", "core/Scale.Tests/ScalerTests.cs")
+    assert csharp_comments.governs("core/Scale/Scale.csproj", sources) is True
+    assert csharp_comments.governs("core/.editorconfig", sources) is True
+    assert csharp_comments.governs(".editorconfig", sources) is True
+    assert csharp_comments.governs("core/Scale/Deep/.editorconfig", sources) is False
+    assert csharp_comments.governs("other/.editorconfig", sources) is False
+    assert csharp_comments.governs("cor/.editorconfig", sources) is False
+    assert csharp_comments.governs(".editorconfig", ()) is False
+    for name in (
+        ".editorconfig",
+        "core/.globalconfig",
+        "core/rules.ruleset",
+        "Directory.Build.props",
+        "other/x.targets",
+    ):
+        sharp.write(name, "")
+    sharp.write("core/notes.txt", "")
+    sharp.must("git", "add", "-A")
+    found = csharp_comments.settings(context(sharp.path, ("core/", "csharp")), sources)
+    assert found == (
+        ".editorconfig",
+        "Directory.Build.props",
+        "core/.globalconfig",
+        "core/Scale.Tests/Scale.Tests.csproj",
+        "core/Scale/Scale.csproj",
+        "core/rules.ruleset",
+    )
+
+
+def test_the_comment_check_stops_settings_that_quiet_and_passes_plain_ones(sharp: lab.Repo) -> None:
+    sharp.write("core/.editorconfig", scenarios.PLAIN_CONFIG)
+    sharp.write("other/.editorconfig", scenarios.QUIET_CONFIG)
+    sharp.write("other/Other.csproj", scenarios.QUIET_PROJECT)
+    sharp.must("git", "add", "-A")
+    assert judged(sharp, csharp_comments.NAME) == (True, 2, "")
+    sharp.write("core/Scale/Scale.csproj", scenarios.QUIET_PROJECT)
+    sharp.write(".editorconfig", scenarios.QUIET_CONFIG)
+    sharp.write("core/Scale/Scaler.cs", scenarios.SILENCED)
+    sharp.write("core/bytes.ruleset", "")
+    (sharp.path / "core/bytes.ruleset").write_bytes(b'\xff\xfe<Rule Action="None" />\n')
+    sharp.must("git", "add", "-A")
+    assert judged(sharp, csharp_comments.NAME) == (
+        False,
+        2,
+        f"core/Scale/Scaler.cs:1: {QUIETED} "
+        f".editorconfig:4: {csharp_comments.QUIETING} "
+        f"core/Scale/Scale.csproj:6: {csharp_comments.QUIETING} "
+        f"core/bytes.ruleset:1: {csharp_comments.QUIETING} "
+        f"{csharp_comments.FIX}",
+    )
+    assert "NoWarn" in csharp_comments.FIX and ".editorconfig" in csharp_comments.FIX
