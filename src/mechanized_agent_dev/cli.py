@@ -3,6 +3,7 @@ import datetime
 import json
 import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Resu
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
+SLOW_SECONDS = 1.0
+SLOW_LABEL = "所要時間(1秒以上かかった検査。長い順)"
 PYTHON = "python"
 CPP = "cpp"
 CSHARP = "csharp"
@@ -278,8 +281,26 @@ def ledger_add(root: Path, kind: str | None, what: str | None) -> int:
     return 0
 
 
-def run_checks(context: Context, selected: Mapping[str, Check]) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
-    results = tuple(run(context) for run in selected.values())
+def timed(context: Context, run: Check) -> tuple[Result, float]:
+    started = time.monotonic()
+    result = run(context)
+    return result, time.monotonic() - started
+
+
+def slowest(spent: Sequence[tuple[str, float]]) -> tuple[str, ...]:
+    slow = sorted((pair for pair in spent if pair[1] >= SLOW_SECONDS), key=lambda pair: -pair[1])
+    if not slow:
+        return ()
+    return (f"{SLOW_LABEL}: " + "、".join(f"{name} {round(seconds)}秒" for name, seconds in slow),)
+
+
+def run_checks(
+    context: Context, selected: Mapping[str, Check], spent: list[tuple[str, float]] | None = None
+) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
+    measured = tuple(timed(context, run) for run in selected.values())
+    results = tuple(result for result, _seconds in measured)
+    if spent is not None:
+        spent.extend((result.name, seconds) for result, seconds in measured)
     if sum(result.count for result in results) == 0:
         return False, results, (EMPTY,)
     return all(result.ok for result in results), results, ()
@@ -361,8 +382,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         before_ref=before_ref,
         after=after,
     )
+    spent = list[tuple[str, float]]()
     try:
-        ok, results, notes = run_checks(context, selected)
+        ok, results, notes = run_checks(context, selected, spent)
     except gitio.GitError as error:
         print(error, file=sys.stderr)
         return 2
@@ -376,4 +398,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     else:
         print(render(ok, results, notes))
+    for line in slowest(spent):
+        print(line, file=sys.stderr)
     return 0 if ok else 1

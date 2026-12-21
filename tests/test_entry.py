@@ -1,3 +1,5 @@
+import itertools
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -5,7 +7,7 @@ import pytest
 
 from lab import repo as lab
 from mechanized_agent_dev import boundary, cli, lessons, stop, tools
-from mechanized_agent_dev.model import Config, Context
+from mechanized_agent_dev.model import Check, Config, Context, Result
 
 SKIPPED = """\
 import pytest
@@ -324,3 +326,55 @@ def test_the_ledger_is_handed_to_the_reviewer_only_when_it_changed(tmp_path: Pat
     (tmp_path / "ledger" / "errors.jsonl").write_text("記録した1行\n", encoding="utf-8")
     assert stop.ledger_part(tmp_path, ("calc.py",)) == ""
     assert stop.ledger_part(tmp_path, ("calc.py", "ledger/errors.jsonl")) == f"\n{stop.LEDGER_HEADING}\n\n記録した1行\n"
+
+
+def test_checks_that_take_a_second_or_more_are_listed_longest_first(
+    bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = iter([0.0, 2.4, 10.0, 10.9, 20.0, 632.0, 700.0, 701.0, 800.0, 800.0])
+
+    def tick() -> float:
+        return next(clock)
+
+    def named(name: str, count: int) -> Check:
+        def run(_context: Context) -> Result:
+            return Result(name, True, count)
+
+        return run
+
+    monkeypatch.setattr(time, "monotonic", tick)
+    context = Context(bare.path, Config(None, ()), (), False, frozenset())
+    selected = {"a": named("types", 3), "b": named("ruff", 3), "c": named("pytest", 5), "d": named("notes", 0)}
+    spent = list[tuple[str, float]]()
+    ok, results, notes = cli.run_checks(context, selected, spent)
+    assert ok is True and [result.name for result in results] == ["types", "ruff", "pytest", "notes"]
+    assert notes == () and [name for name, _seconds in spent] == ["types", "ruff", "pytest", "notes"]
+    line = f"{cli.SLOW_LABEL}: pytest 612秒、types 2秒、notes 1秒"
+    assert cli.slowest(spent) == (line,)
+    assert "合格" not in line and not line.startswith(("ok ", "NG "))
+    assert cli.slowest([("a", 0.99), ("b", 0.2)]) == () and cli.SLOW_SECONDS == 1.0
+    assert cli.slowest([("a", 1.0)]) == (f"{cli.SLOW_LABEL}: a 1秒",)
+    assert cli.run_checks(context, {"a": named("ruff", 1)}) == (True, (Result("ruff", True, 1),), ())
+
+
+def test_the_times_go_to_the_error_stream_and_leave_the_result_as_it_was(
+    bare: lab.Repo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def still() -> float:
+        return 0.0
+
+    steps = itertools.count(0.0, 5.0)
+
+    def tick() -> float:
+        return next(steps)
+
+    monkeypatch.chdir(bare.path)
+    monkeypatch.setattr(time, "monotonic", still)
+    assert cli.main(["check", "--fast"]) == 0
+    quick = capsys.readouterr()
+    monkeypatch.setattr(time, "monotonic", tick)
+    assert cli.main(["check", "--fast"]) == 0
+    slow = capsys.readouterr()
+    names = [line.split()[1] for line in quick.out.splitlines() if line.startswith("ok ")]
+    assert slow.out == quick.out and quick.out.endswith("合格\n") and quick.err == "" and len(names) >= 2
+    assert slow.err == f"{cli.SLOW_LABEL}: " + "、".join(f"{name} 5秒" for name in names) + "\n"
