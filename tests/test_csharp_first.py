@@ -115,22 +115,53 @@ def test_a_new_test_must_fail_on_the_code_before_the_change(sharp: lab.Repo) -> 
     ok, count, messages = judged(sharp, {SOURCE: scenarios.HALF_SOURCE, TEST: scenarios.SIX_TEST})
     assert (ok, count) == (False, 1)
     assert messages == (f"新しいテストが、変更の前のコードでも通る(まだ commit していない変更): {THREE}", first.FIX)
-    renamed = scenarios.SIX_TEST.replace("public void TwiceKeepsZero", "public void TwiceKeepsNothing")
-    assert judged(sharp, {SOURCE: scenarios.HALF_SOURCE, TEST: renamed}) == (
+
+
+def faked(
+    monkeypatch: pytest.MonkeyPatch, repo: lab.Repo, earlier: set[str], current: set[str], passing: set[str], ok: bool
+) -> None:
+    def assemble(root: Path, _target: str) -> csharp.Build:
+        return csharp.Build(root, ok, ())
+
+    def build(found: Context, _target: str) -> csharp.Build:
+        return csharp.Build(found.root, True, ())
+
+    def listed(root: Path, _target: str, _build: csharp.Build) -> set[str]:
+        return set(current) if root == repo.path else set(earlier)
+
+    def passed_on(_root: Path, _target: str, _build: csharp.Build, wanted: list[str]) -> list[str]:
+        return [name for name in wanted if name in passing]
+
+    monkeypatch.setattr(csharp, "assemble", assemble)
+    monkeypatch.setattr(csharp, "build", build)
+    monkeypatch.setattr(first, "listed", listed)
+    monkeypatch.setattr(first, "passed_on", passed_on)
+
+
+def test_new_tests_are_weighed_against_the_tests_that_went_away(
+    sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {SOURCE: scenarios.HALF_SOURCE, TEST: scenarios.SIX_TEST}
+    nothing = "Scale.Tests.ScalerTests.TwiceKeepsNothing"
+    faked(monkeypatch, sharp, {DOUBLES, ZERO}, {DOUBLES, nothing, THREE}, {nothing, THREE}, True)
+    assert judged(sharp, files) == (
         False,
         2,
         (
-            "新しいテストが、変更の前のコードでも通る(まだ commit していない変更): "
-            "Scale.Tests.ScalerTests.TwiceKeepsNothing",
+            f"新しいテストが、変更の前のコードでも通る(まだ commit していない変更): {nothing}",
             f"新しいテストが、変更の前のコードでも通る(まだ commit していない変更): {THREE}",
             "(同じ変更で無くなったテストは 1 件で、通った新しいテストのほうが多い)",
             first.FIX,
         ),
     )
-    changed = scenarios.TEST.replace("Assert.Equal(0, Scaler.Twice(0))", "Assert.Equal(2, Scaler.Twice(1))")
-    assert judged(sharp, {SOURCE: scenarios.HALF_SOURCE, TEST: changed}) == (True, 0, ())
-    only_renamed = scenarios.TEST.replace("public void TwiceKeepsZero", "public void TwiceKeepsNothing")
-    assert judged(sharp, {SOURCE: scenarios.HALF_SOURCE, TEST: only_renamed}) == (True, 1, ())
+    faked(monkeypatch, sharp, {DOUBLES, ZERO}, {DOUBLES, ZERO}, {DOUBLES, ZERO}, True)
+    assert judged(sharp, files) == (True, 0, ())
+    faked(monkeypatch, sharp, {DOUBLES, ZERO}, {DOUBLES, nothing}, {nothing}, True)
+    assert judged(sharp, files) == (True, 1, ())
+    faked(monkeypatch, sharp, {DOUBLES, ZERO}, {DOUBLES, ZERO, THREE}, {THREE}, False)
+    assert judged(sharp, files) == (True, 1, ())
+    faked(monkeypatch, sharp, {DOUBLES, ZERO}, {DOUBLES, ZERO, THREE}, {THREE}, True)
+    assert judged(sharp, files)[:2] == (False, 1)
 
 
 def test_each_commit_since_the_base_is_examined_on_its_own(sharp: lab.Repo) -> None:
