@@ -1474,6 +1474,22 @@ CANARIES = (
         by_name("C# のテストに、実行するテストを絞る設定を足す"),
         BYPASSED,
     ),
+    Canary(
+        "C# のプロジェクトの設定の、黙らせる行を見ない",
+        "checks/csharp_comments.py",
+        "(unmarked(source), PROJECT_SILENCER) if project else",
+        "(source, CONFIG_SILENCER) if project else",
+        by_name("C# のプロジェクトの設定で、コンパイラの警告を黙らせる"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# の解析器の設定のファイルを見ない",
+        "checks/csharp_comments.py",
+        "    messages = (*in_sources, *setting_problems(context, files))",
+        "    messages = in_sources",
+        by_name("C# の .editorconfig で、解析器の規則を無効にする"),
+        BYPASSED,
+    ),
 )
 
 

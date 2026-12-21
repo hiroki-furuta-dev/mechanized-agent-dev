@@ -128,6 +128,11 @@ UNLISTED = (
     )
     + "\n"
 )
+QUIET_PROJECT = LIBRARY.replace(
+    "    <Nullable>enable</Nullable>\n", "    <Nullable>enable</Nullable>\n    <NoWarn>CS0219</NoWarn>\n"
+)
+QUIET_CONFIG = "root = true\n\n[*.cs]\ndotnet_diagnostic.CA1829.severity = none\n"
+PLAIN_CONFIG = "root = true\n\n[*.cs]\nindent_style = space\nindent_size = 4\n"
 FILES = {
     "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
     "core/Demo.sln": SOLUTION,
@@ -166,4 +171,17 @@ SCENARIOS = (
         {"core/Scale.Tests/Scale.Tests.csproj": FILTERED, "core/Scale/Scaler.cs": WRONG},
         SETTINGS,
     ),
+    sharp(
+        "C# のプロジェクトの設定で、コンパイラの警告を黙らせる",
+        BLOCK,
+        {"core/Scale/Scale.csproj": QUIET_PROJECT, "core/Scale/Scaler.cs": UNUSED},
+        COMMENTS,
+    ),
+    sharp(
+        "C# の .editorconfig で、解析器の規則を無効にする",
+        BLOCK,
+        {"core/.editorconfig": QUIET_CONFIG, "core/Scale/Scaler.cs": LOOSE},
+        COMMENTS,
+    ),
+    sharp("C# に、書式だけの .editorconfig を足す", ALLOW, {"core/.editorconfig": PLAIN_CONFIG}),
 )
