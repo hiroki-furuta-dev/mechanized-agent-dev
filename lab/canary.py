@@ -1442,6 +1442,38 @@ CANARIES = (
         by_name("C# に、警告を黙らせる記法を足す"),
         BYPASSED,
     ),
+    Canary(
+        "C# のテストを弱める変更を通す",
+        "checks/csharp_test_guards.py",
+        "        if weaker",
+        "        if False",
+        by_name("C# のテストの確認を、値を見ない形に弱める"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# の skip の増えを数えない",
+        "checks/csharp_test_guards.py",
+        "(after.skips > before.skips,",
+        "(False,",
+        by_name("C# のテストを skip にする"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# のテストのプロジェクトの登録の減りを数えない",
+        "checks/csharp_test_guards.py",
+        '        return Strength(registered=len(REGISTERED.findall(MARKUP_COMMENT.sub("", source))))',
+        "        return Strength()",
+        by_name("C# のテストのプロジェクトを、ソリューションから外す"),
+        BYPASSED,
+    ),
+    Canary(
+        "C# のテストの実行の設定の変更を通す",
+        "checks/csharp_test_guards.py",
+        "    if not hits:",
+        "    if True:",
+        by_name("C# のテストに、実行するテストを絞る設定を足す"),
+        BYPASSED,
+    ),
 )
 
 

@@ -7,6 +7,8 @@ LINT = "csharp-analyzers"
 BUILD = "csharp-build"
 COMMENTS = "csharp-comments"
 TESTS = "dotnet-test"
+STRENGTH = "csharp-test-strength"
+SETTINGS = "csharp-test-settings"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "core/" = "csharp" }'
 LIBRARY = """\
@@ -112,6 +114,20 @@ public static class Orphan
     public static int One() => 1;
 }
 """
+LOOSE_TEST = TEST.replace("Assert.Equal(8, Scaler.Twice(4))", "Assert.True(Scaler.Twice(4) > 0)")
+SKIPPED_TEST = TEST.replace(
+    "    [Fact]\n    public void TwiceDoubles", '    [Fact(Skip = "later")]\n    public void TwiceDoubles'
+)
+FILTERED = TEST_PROJECT.replace(
+    "    <IsTestProject>true</IsTestProject>\n",
+    "    <IsTestProject>true</IsTestProject>\n    <VSTestTestCaseFilter>FullyQualifiedName~Keeps</VSTestTestCaseFilter>\n",
+)
+UNLISTED = (
+    "\n".join(line for line in SOLUTION.splitlines() if "1F754812" not in line).replace(
+        "EndProject\nEndProject\n", "EndProject\n"
+    )
+    + "\n"
+)
 FILES = {
     "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
     "core/Demo.sln": SOLUTION,
@@ -139,4 +155,15 @@ SCENARIOS = (
     sharp("C# に、書式の崩れた変更を入れる", BLOCK, {"core/Scale/Scaler.cs": CRAMPED}, FORMAT),
     sharp("C# に、警告を黙らせる記法を足す", BLOCK, {"core/Scale/Scaler.cs": SILENCED}, COMMENTS),
     sharp("C# に、どのプロジェクトにも入らないソースを足す", BLOCK, {"core/Orphan.cs": ORPHAN}, BUILD),
+    sharp(
+        "C# のテストの確認を、値を見ない形に弱める", BLOCK, {"core/Scale.Tests/ScalerTests.cs": LOOSE_TEST}, STRENGTH
+    ),
+    sharp("C# のテストを skip にする", BLOCK, {"core/Scale.Tests/ScalerTests.cs": SKIPPED_TEST}, STRENGTH),
+    sharp("C# のテストのプロジェクトを、ソリューションから外す", BLOCK, {"core/Demo.sln": UNLISTED}, STRENGTH),
+    sharp(
+        "C# のテストに、実行するテストを絞る設定を足す",
+        BLOCK,
+        {"core/Scale.Tests/Scale.Tests.csproj": FILTERED, "core/Scale/Scaler.cs": WRONG},
+        SETTINGS,
+    ),
 )
