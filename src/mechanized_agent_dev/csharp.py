@@ -2,7 +2,6 @@ import atexit
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -79,8 +78,8 @@ def targets(context: Context) -> tuple[str, ...]:
 
 def run(arguments: list[str], cwd: Path, artifacts: Path) -> tuple[int, tuple[str, ...]]:
     env = {**os.environ, **QUIET, ARTIFACTS: str(artifacts)}
-    proc = subprocess.run(arguments, cwd=cwd, env=env, capture_output=True, text=True, check=False)
-    return proc.returncode, tuple((proc.stdout + proc.stderr).strip().splitlines())
+    code, text = tools.watched(arguments, cwd, env)
+    return code, tuple(text.strip().splitlines())
 
 
 def whitespace(root: Path, target: str, verify: bool) -> tuple[int, tuple[str, ...]]:

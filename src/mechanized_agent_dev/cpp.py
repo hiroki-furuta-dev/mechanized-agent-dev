@@ -1,6 +1,5 @@
 import atexit
 import shutil
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -57,8 +56,8 @@ def projects(context: Context) -> tuple[str, ...]:
 
 
 def run(arguments: list[str], cwd: Path) -> tuple[int, tuple[str, ...]]:
-    proc = subprocess.run(arguments, cwd=cwd, capture_output=True, text=True, check=False)
-    return proc.returncode, tools.head((proc.stdout + proc.stderr).strip().splitlines())
+    code, text = tools.watched(arguments, cwd)
+    return code, tools.head(text.strip().splitlines())
 
 
 def assemble(source: Path) -> Build:

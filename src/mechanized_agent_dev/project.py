@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -25,11 +24,11 @@ def scripts(root: Path) -> dict[str, str]:
 
 
 def execute(root: Path, script: str, files: tuple[str, ...]) -> tuple[int, tuple[str, ...]]:
-    proc = subprocess.run([sys.executable, script, *files], cwd=root, capture_output=True, text=True, check=False)
-    lines = (proc.stdout + proc.stderr).strip().splitlines()
+    code, text = tools.watched([sys.executable, script, *files], root)
+    lines = text.strip().splitlines()
     if len(lines) > HEAD:
         lines = [*lines[:HEAD], f"(残りの {len(lines) - HEAD} 行を省いた)"]
-    return proc.returncode, tuple(lines)
+    return code, tuple(lines)
 
 
 def check(name: str, script: str) -> Check:

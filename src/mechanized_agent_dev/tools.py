@@ -178,6 +178,11 @@ def guarded(
     return subprocess.CompletedProcess(arguments, process.returncode, out, err)
 
 
+def watched(arguments: list[str], cwd: Path, env: dict[str, str] | None = None) -> tuple[int, str]:
+    proc = guarded(arguments, cwd, dict(os.environ) if env is None else env, None, memory_limit())
+    return proc.returncode, proc.stdout + proc.stderr
+
+
 def pytest(
     root: Path, *args: str, source: Path | None = None, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:

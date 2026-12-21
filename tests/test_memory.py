@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from lab import repo as lab
-from mechanized_agent_dev import cli, tools
+from mechanized_agent_dev import cli, cpp, csharp, project, tools
 from mechanized_agent_dev.checks import python_mutation, python_tests
 from mechanized_agent_dev.model import Config, Context
 
@@ -138,3 +138,31 @@ def test_the_help_of_check_names_the_memory_variable(capsys: pytest.CaptureFixtu
     printed = "".join(capsys.readouterr().out.split())
     assert "環境変数MAD_TEST_MEMORY_MB=数:テストの実行が使ってよいメモリの上限(MB)" in printed
     assert "既定は機械のメモリの半分" in printed and "環境変数MAD_ALLOW_PROTECTED=1:" in printed
+
+
+def test_a_watched_run_passes_its_environment_and_joins_both_outputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = "import os, sys; print(os.environ.get('MAD_PROBE', 'unset')); print('late', file=sys.stderr); sys.exit(3)"
+    monkeypatch.setenv("MAD_PROBE", "inherited")
+    assert tools.watched([sys.executable, "-c", script], tmp_path) == (3, "inherited\nlate\n")
+    assert tools.watched([sys.executable, "-c", script], tmp_path, {"MAD_PROBE": "given"}) == (3, "given\nlate\n")
+    assert tools.watched([sys.executable, "-c", "import os; print(os.getcwd())"], tmp_path)[1].strip() == str(tmp_path)
+
+
+def test_code_of_the_repository_run_by_a_check_is_stopped_over_the_memory_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(tools.MEMORY_VARIABLE, "100")
+    over = tools.OVER_MEMORY.format(100).strip().splitlines()[-1]
+    started = time.monotonic()
+    code, text = tools.watched([sys.executable, "-c", GROW], tmp_path)
+    assert code == tools.MEMORY_CODE and text.endswith(tools.OVER_MEMORY.format(100))
+    (tmp_path / "grow.py").write_text(GROW, encoding="utf-8")
+    code, lines = project.execute(tmp_path, "grow.py", ())
+    assert code == tools.MEMORY_CODE and lines[-1] == over
+    code, lines = cpp.run([sys.executable, "-c", GROW], tmp_path)
+    assert code == tools.MEMORY_CODE and lines[-1] == over
+    code, lines = csharp.run([sys.executable, "-c", GROW], tmp_path, tmp_path / "out")
+    assert code == tools.MEMORY_CODE and lines[-1] == over
+    assert time.monotonic() - started < 40.0
