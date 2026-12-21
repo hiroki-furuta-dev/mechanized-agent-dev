@@ -13,7 +13,7 @@ FIRST = "cpp-test-first"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "native/" = "cpp" }'
 PROJECT = """\
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.28)
 project(native CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

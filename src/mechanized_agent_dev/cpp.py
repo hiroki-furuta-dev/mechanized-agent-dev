@@ -77,6 +77,7 @@ def assemble(source: Path) -> Build:
             f"-DCMAKE_MAKE_PROGRAM={ninja}",
             "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
             "-DCMAKE_COMPILE_WARNING_AS_ERROR=ON",
+            "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
             f"-DCMAKE_PROJECT_INCLUDE={setting('warnings.cmake')}",
         ],
         source,

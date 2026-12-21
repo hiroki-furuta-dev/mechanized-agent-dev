@@ -275,6 +275,11 @@ def test_one_build_is_shared_by_the_checks_of_a_run(native: lab.Repo, monkeypatc
     first = cpp.build(found, "native")
     assert removed == [(shutil.rmtree, first.directory, {"ignore_errors": True})]
     assert first.ok and (first.directory / cpp.COMMANDS).is_file()
+    cache = (first.directory / "CMakeCache.txt").read_text(encoding="utf-8")
+    assert "CMAKE_CXX_SCAN_FOR_MODULES:UNINITIALIZED=OFF" in cache
+    commands = (first.directory / cpp.COMMANDS).read_text(encoding="utf-8")
+    assert "-fmodule" not in commands and "-fdeps-format" not in commands
+    assert "cmake_minimum_required(VERSION 3.28)" in scenarios.PROJECT and "CMAKE_CXX_STANDARD 20" in scenarios.PROJECT
     assert cpp.build(found, "native") is first and list(cpp.built) == [(native.path, "native")]
     assert len(removed) == 1
     shutil.rmtree(first.directory)
