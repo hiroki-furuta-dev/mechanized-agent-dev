@@ -10,6 +10,7 @@ from mechanized_agent_dev.checks import (
     cpp_test_guards,
     csharp_build,
     csharp_comments,
+    csharp_test_first,
     csharp_test_guards,
     language_scope,
     ledger,
@@ -73,7 +74,7 @@ CSHARP = kit.Kit(
         kit.has("tests", csharp_build.TESTS_NAME, csharp_build.run_tests),
         kit.has("test-settings", csharp_test_guards.SETTINGS_NAME, csharp_test_guards.run_settings),
         kit.has("test-strength", csharp_test_guards.STRENGTH_NAME, csharp_test_guards.run_strength),
-        kit.lacks("test-first", CSHARP_NOT_BUILT),
+        kit.has("test-first", csharp_test_first.NAME, csharp_test_first.run),
         kit.lacks("mutation", CSHARP_NOT_BUILT),
     ),
 )
