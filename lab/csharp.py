@@ -9,6 +9,7 @@ COMMENTS = "csharp-comments"
 TESTS = "dotnet-test"
 STRENGTH = "csharp-test-strength"
 SETTINGS = "csharp-test-settings"
+FIRST = "csharp-test-first"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "core/" = "csharp" }'
 LIBRARY = """\
@@ -133,6 +134,11 @@ QUIET_PROJECT = LIBRARY.replace(
 )
 QUIET_CONFIG = "root = true\n\n[*.cs]\ndotnet_diagnostic.CA1829.severity = none\n"
 PLAIN_CONFIG = "root = true\n\n[*.cs]\nindent_style = space\nindent_size = 4\n"
+SIX_TEST = TEST.replace(
+    "    [Fact]\n    public void TwiceKeepsZero",
+    "    [Fact]\n    public void TwiceOfThree() => Assert.Equal(6, Scaler.Twice(3));\n\n"
+    "    [Fact]\n    public void TwiceKeepsZero",
+)
 FILES = {
     "pyproject.toml": PYPROJECT.replace(ONE_LANGUAGE, BY_PLACE),
     "core/Demo.sln": SOLUTION,
@@ -184,4 +190,10 @@ SCENARIOS = (
         COMMENTS,
     ),
     sharp("C# に、書式だけの .editorconfig を足す", ALLOW, {"core/.editorconfig": PLAIN_CONFIG}),
+    sharp(
+        "C# に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す",
+        BLOCK,
+        {"core/Scale/Scaler.cs": HALF_SOURCE, "core/Scale.Tests/ScalerTests.cs": SIX_TEST},
+        FIRST,
+    ),
 )

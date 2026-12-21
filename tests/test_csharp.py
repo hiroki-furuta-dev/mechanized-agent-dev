@@ -427,9 +427,10 @@ def test_the_csharp_kit_declares_what_it_has_and_what_it_lacks() -> None:
         "dotnet-test",
         "csharp-test-settings",
         "csharp-test-strength",
+        "csharp-test-first",
     ]
     lacking = [slot.kind for slot in checks.CSHARP.slots if slot.absent]
-    assert lacking == ["test-first", "mutation"]
+    assert lacking == ["mutation"]
     assert checks.CSHARP.fast() == frozenset()
 
 

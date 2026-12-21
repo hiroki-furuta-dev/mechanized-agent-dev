@@ -1490,6 +1490,14 @@ CANARIES = (
         by_name("C# の .editorconfig で、解析器の規則を無効にする"),
         BYPASSED,
     ),
+    Canary(
+        "C# の新しいテストが、変更の前でも通ることを見ない",
+        "checks/csharp_test_first.py",
+        "    return len(added), passed_on(before, target, moved, added) if moved.ok else [], len(earlier - current)",
+        "    return len(added), [], len(earlier - current)",
+        by_name("C# に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す"),
+        BYPASSED,
+    ),
 )
 
 
