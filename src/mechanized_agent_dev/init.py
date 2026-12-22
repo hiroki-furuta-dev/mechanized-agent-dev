@@ -24,6 +24,11 @@ HOW_TO_UPDATE = (
     "(設定のファイルは、雛形が決めるキーだけを置き換え、ほかのキーは残す)。"
     "置き換えずに使うなら、何もしない(この違いは、init を実行するたびに出る)"
 )
+HOW_TO_RUN_CI = (
+    f"{scaffold.WORKFLOW_FILE} を置いた。GitHub の側の設定(承認の Environment、Actions の方針、必須の検査)が済むまで、"
+    f"この workflow は働かない。手順は https://github.com/{scaffold.REPOSITORY} の README の「CI を働かせる」の節。"
+    "設定はリポジトリの管理者が画面で行う"
+)
 HOW_TO_COMMIT = (
     "置いたファイルには保護する対象が含まれる。エージェントは commit できないので、"
     "人が MAD_ALLOW_PROTECTED=1 git commit で commit する"
@@ -65,16 +70,16 @@ def starter(root: Path, name: str, text: str) -> str:
     return PLACED
 
 
-def hook_config(root: Path, update: bool) -> str:
-    path = root / scaffold.HOOK_CONFIG_FILE
+def replaceable(root: Path, name: str, text: str, update: bool) -> str:
+    path = root / name
     if not path.is_file():
-        write(path, scaffold.HOOK_CONFIG)
+        write(path, text)
         return PLACED
-    if path.read_text(encoding="utf-8") == scaffold.HOOK_CONFIG:
+    if path.read_text(encoding="utf-8") == text:
         return KEPT
     if not update:
         return DIFFERENT
-    write(path, scaffold.HOOK_CONFIG)
+    write(path, text)
     return REPLACED
 
 
@@ -138,7 +143,8 @@ def remaining(root: Path) -> list[str]:
 def run(root: Path, update: bool) -> Report:
     found = {
         config.CONFIG_FILE: tables(root),
-        scaffold.HOOK_CONFIG_FILE: hook_config(root, update),
+        scaffold.HOOK_CONFIG_FILE: replaceable(root, scaffold.HOOK_CONFIG_FILE, scaffold.HOOK_CONFIG, update),
+        scaffold.WORKFLOW_FILE: replaceable(root, scaffold.WORKFLOW_FILE, scaffold.workflow(), update),
         scaffold.SETTINGS_FILE: agent_settings(root, update),
         scaffold.INSTRUCTION_FILE: starter(root, scaffold.INSTRUCTION_FILE, scaffold.INSTRUCTIONS),
         scaffold.IGNORE_FILE: starter(root, scaffold.IGNORE_FILE, scaffold.IGNORE),
@@ -148,6 +154,8 @@ def run(root: Path, update: bool) -> Report:
     different = DIFFERENT in found.values()
     if different:
         lines.append(HOW_TO_UPDATE)
+    if found[scaffold.WORKFLOW_FILE] in CHANGING:
+        lines.append(HOW_TO_RUN_CI)
     if CHANGING & set(found.values()):
         lines.append(HOW_TO_COMMIT)
     steps = remaining(root)
