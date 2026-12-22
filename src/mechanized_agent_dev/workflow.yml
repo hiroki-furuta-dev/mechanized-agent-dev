@@ -6,7 +6,7 @@ permissions:
   contents: read
 env:
   TOOL_REF: ${{ github.workflow_sha }}
-  WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   BASE: HEAD^1
   HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
 jobs:
@@ -23,10 +23,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.WORK_REF }}
+          ref: ${{ env.HEAD_SHA }}
           path: work
           fetch-depth: 0
           persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: uv run --project ../tool mad check --base "$BASE" | tee "$RUNNER_TEMP/strict.txt"
         shell: bash
@@ -54,10 +56,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.WORK_REF }}
+          ref: ${{ env.HEAD_SHA }}
           path: work
           fetch-depth: 0
           persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
       - run: uv sync --locked
         working-directory: work

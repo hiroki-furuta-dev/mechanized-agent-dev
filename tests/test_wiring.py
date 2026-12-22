@@ -3,6 +3,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from lab import repo as lab_repo
 from lab.repo import TEMPLATE_ROOT
 from mechanized_agent_dev import cli, scaffold
 from mechanized_agent_dev.model import Result
@@ -23,6 +24,10 @@ def test_commit_hook_calls_only_the_entry() -> None:
 
 WORKFLOW = ".github/workflows/check.yml"
 GUARD = 'test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"'
+MERGE = (
+    'git checkout --detach "$TOOL_REF" && '
+    'git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"'
+)
 STRICT_LOG = '"$RUNNER_TEMP/strict.txt"'
 STRICT_ENTRY = f'uv run --project ../tool mad check --base "$BASE" | tee {STRICT_LOG}'
 PROTECTED_LINE = "NG protected "
@@ -56,8 +61,8 @@ def runs(job: str) -> list[str]:
 
 def test_ci_checks_call_only_the_entry_of_the_base_side() -> None:
     found = jobs()
-    assert runs(found["check-strict"]) == [GUARD, STRICT_ENTRY, PROTECTED_FOUND]
-    assert runs(found["check-without-protected"]) == [GUARD, "uv sync --locked", COPY_ENTRY, APPROVED_ENTRY]
+    assert runs(found["check-strict"]) == [GUARD, MERGE, STRICT_ENTRY, PROTECTED_FOUND]
+    assert runs(found["check-without-protected"]) == [GUARD, MERGE, "uv sync --locked", COPY_ENTRY, APPROVED_ENTRY]
     for name in ("check-strict", "check-without-protected"):
         assert found[name].count("path: tool") == 1 and found[name].count("path: work") == 1
         assert "working-directory: work" in found[name]
@@ -101,10 +106,72 @@ def test_ci_reads_the_workflow_and_the_tool_from_the_base() -> None:
     assert "\non:\n  pull_request_target:\n    branches: [main]\npermissions:\n" in workflow
     assert "TOOL_REF: ${{ github.workflow_sha }}\n" in workflow
     assert "base.sha" not in workflow
-    assert "WORK_REF: refs/pull/${{ github.event.pull_request.number }}/merge\n" in workflow
-    assert "github.sha" not in workflow and "github.event.before" not in workflow and "head.sha" not in workflow
+    assert "HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n" in workflow
+    assert workflow.count("head.sha") == 1 and "refs/pull" not in workflow
+    assert "github.sha" not in workflow and "github.event.before" not in workflow
     assert "permissions:\n  contents: read\n" in workflow and "secrets." not in workflow
     assert workflow.count("persist-credentials: false") == workflow.count("actions/checkout@")
+
+
+def merge_step(job: str) -> str:
+    found = [command for command in runs(job) if command.startswith("git checkout --detach")]
+    assert found == [MERGE]
+    return found[0]
+
+
+def history(path: Path) -> tuple[lab_repo.Repo, str]:
+    repo = lab_repo.Repo(path, lab_repo.clean_env())
+    path.mkdir()
+    repo.must("git", "init", "-q", "-b", "main")
+    repo.write("shared.txt", "start\n")
+    repo.must("git", "add", "-A")
+    repo.must("git", "commit", "-q", "-m", "start")
+    repo.must("git", "switch", "-q", "-c", "change")
+    return repo, repo.head()
+
+
+def advance(repo: lab_repo.Repo, branch: str, relative: str, text: str) -> str:
+    repo.must("git", "switch", "-q", branch)
+    repo.write(relative, text)
+    repo.must("git", "add", "-A")
+    repo.must("git", "commit", "-q", "-m", relative)
+    return repo.head()
+
+
+def test_both_ci_jobs_check_the_head_of_the_pull_request_merged_into_the_base() -> None:
+    found = jobs()
+    for name in ("check-strict", "check-without-protected"):
+        job = found[name]
+        assert job.count("ref: ${{ env.HEAD_SHA }}\n          path: work\n          fetch-depth: 0\n") == 1
+        assert f"- run: {merge_step(job)}\n        working-directory: work\n" in job
+        assert job.index("path: work") < job.index(MERGE) < job.index('check --base "$BASE"')
+
+
+def test_the_merge_step_puts_the_head_on_top_of_the_base(tmp_path: Path) -> None:
+    repo, _start = history(tmp_path / "r")
+    head = advance(repo, "change", "added.txt", "new\n")
+    base = advance(repo, "main", "other.txt", "moved\n")
+    command = merge_step(jobs()["check-strict"])
+    merged = repo.run("bash", "-c", command, extra_env={"TOOL_REF": base, "HEAD_SHA": head})
+    assert merged.returncode == 0
+    assert repo.must("git", "rev-parse", "HEAD^1", "HEAD^2").stdout.split() == [base, head]
+    assert (repo.path / "added.txt").is_file() and (repo.path / "other.txt").is_file()
+
+
+def test_the_merge_step_keeps_a_merge_commit_when_the_base_has_not_moved(tmp_path: Path) -> None:
+    repo, start = history(tmp_path / "r")
+    head = advance(repo, "change", "added.txt", "new\n")
+    command = merge_step(jobs()["check-strict"])
+    assert repo.run("bash", "-c", command, extra_env={"TOOL_REF": start, "HEAD_SHA": head}).returncode == 0
+    assert repo.must("git", "rev-parse", "HEAD^1", "HEAD^2").stdout.split() == [start, head]
+
+
+def test_the_merge_step_fails_when_the_pull_request_conflicts_with_the_base(tmp_path: Path) -> None:
+    repo, _start = history(tmp_path / "r")
+    head = advance(repo, "change", "shared.txt", "theirs\n")
+    base = advance(repo, "main", "shared.txt", "ours\n")
+    command = merge_step(jobs()["check-strict"])
+    assert repo.run("bash", "-c", command, extra_env={"TOOL_REF": base, "HEAD_SHA": head}).returncode != 0
 
 
 def test_only_the_informative_ci_job_lets_protected_changes_pass() -> None:
