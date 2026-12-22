@@ -3,18 +3,38 @@ import datetime
 import json
 import os
 import sys
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, hooks, init, kit, lessons, remote, scope, stop, tools
-from mechanized_agent_dev.checks import ledger, python_lint
+from mechanized_agent_dev import (
+    boundary,
+    checks,
+    config,
+    cpp,
+    csharp,
+    gitio,
+    hooks,
+    init,
+    kit,
+    lessons,
+    remote,
+    scope,
+    stop,
+    tools,
+)
+from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
+SLOW_SECONDS = 1.0
+SLOW_LABEL = "所要時間(1秒以上かかった検査。長い順)"
 PYTHON = "python"
+CPP = "cpp"
+CSHARP = "csharp"
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
@@ -95,7 +115,9 @@ def parser() -> argparse.ArgumentParser:
         help="検査のコマンドが書く JUnit の XML。指定すると、合格したテストの数を件数にする。NAME より前に書く",
     )
     distant.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="実行する検査のコマンド")
-    commands.add_parser("format", help="Python のファイルの書式を直す(import の並びを含む。意味は変えない)")
+    commands.add_parser(
+        "format", help="Python と C++ のファイルの書式を直す(Python は import の並びを含む。意味は変えない)"
+    )
     start = commands.add_parser(
         "init",
         help="このリポジトリに、検査を呼ぶための設定を置く",
@@ -156,16 +178,47 @@ def options(argv: Sequence[str] | None) -> Options:
     )
 
 
-def format_files(root: Path) -> int:
-    files = scope.owned(config.load(root), PYTHON, tools.files(root, "*.py"))
-    if not files:
-        print("Python のファイルが無い")
-        return 0
+def format_python(root: Path, files: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
     settings = python_lint.config_args()
     sort_code, sort_lines = tools.module(root, "ruff", "check", *settings, "--select", "I", "--fix", "--", *files)
     code, lines = tools.module(root, "ruff", "format", *settings, "--", *files)
-    print("\n".join((*sort_lines, *lines)))
-    return 0 if code == 0 and sort_code == 0 else 1
+    return max(code, sort_code) == 0, (*sort_lines, *lines)
+
+
+def format_cpp(root: Path, files: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
+    absent = cpp.missing("clang-format")
+    if absent is not None:
+        return False, (absent,)
+    code, lines = cpp.run([str(cpp.tool("clang-format")), "-i", *cpp_build.style_args(), "--", *files], root)
+    return code == 0, (*lines, f"C++ のファイル {len(files)} 件の書式を直した") if code == 0 else lines
+
+
+def format_csharp(root: Path, targets: tuple[str, ...]) -> tuple[bool, tuple[str, ...]]:
+    absent = csharp.missing()
+    if absent is not None:
+        return False, (absent,)
+    results = [csharp.whitespace(root, target, False) for target in targets]
+    lines = tuple(line for _code, found in results for line in found)
+    ok = all(code == 0 for code, _found in results)
+    return ok, (*lines, f"C# のプロジェクト {len(targets)} 件の書式を直した") if ok else lines
+
+
+def format_files(root: Path) -> int:
+    loaded = config.load(root)
+    python = scope.owned(loaded, PYTHON, tools.files(root, "*.py"))
+    native = scope.owned(loaded, CPP, tools.files(root, *cpp.PATTERNS))
+    sharp = csharp.chosen(
+        scope.owned(loaded, CSHARP, tools.files(root, *csharp.SOLUTIONS)),
+        scope.owned(loaded, CSHARP, tools.files(root, *csharp.PROJECTS)),
+    )
+    if not python and not native and not sharp:
+        print("書式を直すファイルが無い")
+        return 0
+    results = [format_python(root, python)] if python else []
+    results.extend([format_cpp(root, native)] if native else [])
+    results.extend([format_csharp(root, sharp)] if sharp else [])
+    print("\n".join(line for _ok, lines in results for line in lines))
+    return 0 if all(ok for ok, _lines in results) else 1
 
 
 def language_table(loaded: Config) -> list[str]:
@@ -228,8 +281,26 @@ def ledger_add(root: Path, kind: str | None, what: str | None) -> int:
     return 0
 
 
-def run_checks(context: Context, selected: Mapping[str, Check]) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
-    results = tuple(run(context) for run in selected.values())
+def timed(context: Context, run: Check) -> tuple[Result, float]:
+    started = time.monotonic()
+    result = run(context)
+    return result, time.monotonic() - started
+
+
+def slowest(spent: Sequence[tuple[str, float]]) -> tuple[str, ...]:
+    slow = sorted((pair for pair in spent if pair[1] >= SLOW_SECONDS), key=lambda pair: -pair[1])
+    if not slow:
+        return ()
+    return (f"{SLOW_LABEL}: " + "、".join(f"{name} {round(seconds)}秒" for name, seconds in slow),)
+
+
+def run_checks(
+    context: Context, selected: Mapping[str, Check], spent: list[tuple[str, float]] | None = None
+) -> tuple[bool, tuple[Result, ...], tuple[str, ...]]:
+    measured = tuple(timed(context, run) for run in selected.values())
+    results = tuple(result for result, _seconds in measured)
+    if spent is not None:
+        spent.extend((result.name, seconds) for result, seconds in measured)
     if sum(result.count for result in results) == 0:
         return False, results, (EMPTY,)
     return all(result.ok for result in results), results, ()
@@ -311,8 +382,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         before_ref=before_ref,
         after=after,
     )
+    spent = list[tuple[str, float]]()
     try:
-        ok, results, notes = run_checks(context, selected)
+        ok, results, notes = run_checks(context, selected, spent)
     except gitio.GitError as error:
         print(error, file=sys.stderr)
         return 2
@@ -326,4 +398,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     else:
         print(render(ok, results, notes))
+    for line in slowest(spent):
+        print(line, file=sys.stderr)
     return 0 if ok else 1

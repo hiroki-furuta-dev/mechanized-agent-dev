@@ -1,9 +1,18 @@
 from dataclasses import replace
 from pathlib import Path
 
-from mechanized_agent_dev import kit, project, scope
+from mechanized_agent_dev import cpp, csharp, kit, project, scope
 from mechanized_agent_dev.checks import (
     agent_settings,
+    cpp_build,
+    cpp_comments,
+    cpp_mutation,
+    cpp_test_first,
+    cpp_test_guards,
+    csharp_build,
+    csharp_comments,
+    csharp_test_first,
+    csharp_test_guards,
     language_scope,
     ledger,
     lesson_format,
@@ -37,7 +46,40 @@ PYTHON = kit.Kit(
     ),
 )
 
-KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON}
+CSHARP_NOT_BUILT = "まだ作っていない。C# では、この種類の誤りは機械では止まらない"
+CPP = kit.Kit(
+    "cpp",
+    cpp.SUFFIXES,
+    (
+        kit.has("format", cpp_build.FORMAT_NAME, cpp_build.run_format),
+        kit.has("lint", cpp_build.LINT_NAME, cpp_build.run_lint),
+        kit.has("types", cpp_build.BUILD_NAME, cpp_build.run_build),
+        kit.has("comments", cpp_comments.NAME, cpp_comments.run),
+        kit.has("tests", cpp_build.TESTS_NAME, cpp_build.run_tests),
+        kit.has("test-settings", cpp_test_guards.SETTINGS_NAME, cpp_test_guards.run_settings),
+        kit.has("test-strength", cpp_test_guards.STRENGTH_NAME, cpp_test_guards.run_strength),
+        kit.has("test-first", cpp_test_first.NAME, cpp_test_first.run),
+        kit.has("mutation", cpp_mutation.NAME, cpp_mutation.run),
+    ),
+)
+
+CSHARP = kit.Kit(
+    "csharp",
+    csharp.SUFFIXES,
+    (
+        kit.has("format", csharp_build.FORMAT_NAME, csharp_build.run_format),
+        kit.has("lint", csharp_build.LINT_NAME, csharp_build.run_lint),
+        kit.has("types", csharp_build.TYPES_NAME, csharp_build.run_types),
+        kit.has("comments", csharp_comments.NAME, csharp_comments.run),
+        kit.has("tests", csharp_build.TESTS_NAME, csharp_build.run_tests),
+        kit.has("test-settings", csharp_test_guards.SETTINGS_NAME, csharp_test_guards.run_settings),
+        kit.has("test-strength", csharp_test_guards.STRENGTH_NAME, csharp_test_guards.run_strength),
+        kit.has("test-first", csharp_test_first.NAME, csharp_test_first.run),
+        kit.lacks("mutation", CSHARP_NOT_BUILT),
+    ),
+)
+
+KITS: dict[str, kit.Kit] = {PYTHON.language: PYTHON, CPP.language: CPP, CSHARP.language: CSHARP}
 
 
 def suffixes() -> dict[str, frozenset[str]]:
