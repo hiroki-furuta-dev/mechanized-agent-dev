@@ -28,6 +28,7 @@ dev = [
     "clang-tidy>=21",
     "cmake>=3.28",
     "ninja>=1.11",
+    "tomli-w>=1.2.0",
 ]
 
 [build-system]
