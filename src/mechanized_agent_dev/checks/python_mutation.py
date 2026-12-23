@@ -22,6 +22,7 @@ LIMIT = 10
 SHORTEST = 60.0
 SLOWEST = 900.0
 NO_TESTS = 5
+LIGHT_SHARE = 0.01
 TAIL = 15
 TIMED_OUT = "テストが時間の上限までに終わらなかった"
 KILLED = "killed"
@@ -52,7 +53,8 @@ FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
     f"この検査は、変更した関数の中の行を、多くて {LIMIT} か所、1か所ずつ変えてテストを実行する"
-    "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない)"
+    "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない。"
+    "関係するテストのうち短く終わるファイルを先に実行し、その時間は数えない)"
 )
 UNSOUND = (
     "コードを変える前から、ファイルの写しの上でテストが落ちるので、テストが変更を見つけるかを確かめられない"
@@ -224,6 +226,7 @@ class Trial:
     timeout: float
     unchanged: dict[tuple[str, ...], bool] = field(default_factory=dict[tuple[str, ...], bool])
     trouble: tuple[str, ...] = ()
+    light_seconds: float = 0.0
 
     def passes_unchanged(self, selected: tuple[str, ...]) -> bool:
         if selected not in self.unchanged:
@@ -251,7 +254,19 @@ class Trial:
             return True
         return self.passes_unchanged(selected)
 
-    def verdict(self, mutant: Mutant, near: tuple[str, ...]) -> str:
+    def caught_early(self, mutant: Mutant, light: tuple[str, ...]) -> bool:
+        started = time.monotonic()
+        try:
+            return self.caught(mutant, light) is True
+        finally:
+            self.light_seconds += time.monotonic() - started
+
+    def uncounted(self, limit: float) -> float:
+        return min(self.light_seconds, limit)
+
+    def verdict(self, mutant: Mutant, near: tuple[str, ...], light: tuple[str, ...] = ()) -> str:
+        if light and self.caught_early(mutant, light):
+            return KILLED
         if near and self.caught(mutant, near):
             return KILLED
         caught = self.caught(mutant, ())
@@ -292,6 +307,16 @@ def cost(selected: tuple[str, ...], spent: dict[str, float]) -> float:
         for name, taken in spent.items()
         if any(name == module or name.startswith(f"{module}.") for module in modules)
     )
+
+
+def lightest(tests: list[str], spent: dict[str, float]) -> tuple[str, ...]:
+    allowed = cost(tuple(tests), spent) * LIGHT_SHARE
+    found = list[str]()
+    for name in sorted(tests, key=lambda test: cost((test,), spent)):
+        if cost((*found, name), spent) > allowed:
+            break
+        found.append(name)
+    return tuple(found) if len(found) < len(tests) else ()
 
 
 def cheapest_first(picked: list[Mutant], nearby: dict[str, tuple[str, ...]], spent: dict[str, float]) -> list[Mutant]:
@@ -335,13 +360,17 @@ def run(context: Context) -> Result:
         tests = test_files(directory)
         trial = Trial(directory, patience(test_seconds))
         nearby = {path: near(directory, tests, path) for path in {mutant.path for mutant in picked}}
+        light = {path: lightest(related(directory, tests, path), test_spent) for path in nearby}
 
         def verdict(mutant: Mutant) -> str:
-            return trial.verdict(mutant, nearby[mutant.path])
+            return trial.verdict(mutant, nearby[mutant.path], light[mutant.path])
 
-        tried, alive = survivors(
-            cheapest_first(picked, nearby, test_spent), budget(test_seconds), verdict, time.monotonic
-        )
+        limit = budget(test_seconds)
+
+        def clock() -> float:
+            return time.monotonic() - trial.uncounted(limit)
+
+        tried, alive = survivors(cheapest_first(picked, nearby, test_spent), limit, verdict, clock)
     if alive is None:
         return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
     if not alive:
