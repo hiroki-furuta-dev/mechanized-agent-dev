@@ -1,6 +1,7 @@
 import signal
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -341,6 +342,7 @@ def test_a_failed_test_that_fails_alone_unchanged_is_checked_again_with_the_whol
 
 
 REAL_PYTEST = tools.pytest
+REAL_SURVIVORS = python_mutation.survivors
 
 
 @dataclass
@@ -397,6 +399,78 @@ def test_changes_whose_tests_end_sooner_are_tried_first() -> None:
     nearby = {"a.py": ("tests/test_slow.py",), "b.py": (), "c.py": ("tests/test_quick.py",)}
     assert python_mutation.cheapest_first([slow, whole, quick], nearby, spent) == [quick, slow, whole]
     assert python_mutation.cheapest_first([slow, whole, quick], nearby, {}) == [slow, whole, quick]
+
+
+def test_the_light_tests_are_the_quickest_files_within_a_hundredth_of_the_time() -> None:
+    spent = {"tests.test_slow": 990.0, "tests.test_quick": 2.0, "tests.test_middle": 8.0, "tests.test_far": 900.0}
+    slow, quick, middle = "tests/test_slow.py", "tests/test_quick.py", "tests/test_middle.py"
+    assert python_mutation.lightest([slow, middle, quick], spent) == (quick, middle)
+    assert python_mutation.lightest([slow, middle, quick], spent | {"tests.test_middle": 9.0}) == (quick,)
+    assert python_mutation.lightest([middle, quick], spent) == ()
+    assert python_mutation.lightest([slow], spent) == ()
+    assert python_mutation.lightest([slow, middle, quick], {}) == ()
+    assert python_mutation.lightest([], spent) == ()
+
+
+LIGHT = ("tests/test_light.py",)
+
+
+def test_a_change_the_light_tests_catch_does_not_run_the_other_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge, fake = trial(tmp_path, monkeypatch, [1, 0])
+    assert judge.verdict(MUTANT, NEAR, LIGHT) == python_mutation.KILLED
+    assert [call[1] for call in fake.calls] == [("-x", *LIGHT), ("-x", *LIGHT)]
+    assert fake.seen == ["changed\n", "original\n"]
+
+
+def test_a_change_the_light_tests_miss_still_goes_through_every_other_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge, fake = trial(tmp_path, monkeypatch, [0, 1, 0])
+    assert judge.verdict(MUTANT, NEAR, LIGHT) == python_mutation.KILLED
+    assert [call[1] for call in fake.calls] == [("-x", *LIGHT), ("-x", *NEAR), ("-x", *NEAR)]
+    alive, suite = trial(tmp_path, monkeypatch, [0, 0, 0])
+    assert alive.verdict(MUTANT, NEAR, LIGHT) == python_mutation.ALIVE
+    assert [call[1] for call in suite.calls] == [("-x", *LIGHT), ("-x", *NEAR), ("-x",)]
+    broken, _ = trial(tmp_path, monkeypatch, [1, 1, 0, 0])
+    assert broken.verdict(MUTANT, NEAR, LIGHT) == python_mutation.ALIVE
+
+
+def test_the_light_time_left_out_of_the_limit_is_never_longer_than_the_limit(tmp_path: Path) -> None:
+    judge = Trial(tmp_path, 5.0, light_seconds=30.0)
+    assert (judge.uncounted(60.0), judge.uncounted(20.0)) == (30.0, 20.0)
+
+
+LIGHT_TRIPLE_TEST = "from calc import triple\n\n\ndef test_light() -> None:\n    assert triple(2)\n"
+
+
+def test_a_change_only_the_heavy_file_catches_is_found_and_the_light_time_is_not_counted(
+    bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("tests/test_calc.py", manual.TRIPLE_TEST)
+    bare.write("tests/test_light.py", LIGHT_TRIPLE_TEST)
+    changed = context(bare, "calc.py", "tests/test_calc.py", "tests/test_light.py")
+    monkeypatch.setattr(python_mutation, "test_spent", {"tests.test_calc": 100.0, "tests.test_light": 0.5})
+    counted = list[float]()
+
+    def survivors(
+        picked: list[Mutant], limit: float, verdict: Callable[[Mutant], str], clock: Callable[[], float]
+    ) -> tuple[int, list[Mutant] | None]:
+        real, started = time.monotonic(), clock()
+        found = REAL_SURVIVORS(picked, limit, verdict, clock)
+        counted.append((time.monotonic() - real) - (clock() - started))
+        return found
+
+    monkeypatch.setattr(python_mutation, "survivors", survivors)
+    recorded = Recorded()
+    monkeypatch.setattr(tools, "pytest", recorded)
+    assert python_mutation.run(changed) == Result("mutation", True, 3)
+    light, whole = ("-x", "tests/test_light.py"), ("-x",)
+    assert recorded.calls.count(light) == 3 and recorded.calls.count(whole) == 2
+    assert recorded.calls[:2] == [light, ("-x", "tests/test_light.py::test_light")]
+    assert counted[0] > 0.1
 
 
 def test_time_spent_is_read_per_test_file_from_the_report(tmp_path: Path) -> None:
