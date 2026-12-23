@@ -76,7 +76,7 @@ int twice(int value) { return sum({value, value}); }
 """
 UNUSED = SOURCE.replace("{ return value + value; }", "{\n    int spare = 3;\n    return value + value;\n}")
 LOOSE = SOURCE.replace("{ return value + value; }", "{\n    int doubled = value + value;\n    return doubled;\n}")
-WRONG = SOURCE.replace("return value + value", "return value > 3 ? value * 3 : value + value")
+WRONG = SOURCE.replace("return value + value", "return value")
 CRAMPED = SOURCE.replace("{ return value + value; }", "{return value+value;}")
 SILENCED = SOURCE.replace("int twice", "// NOLINTNEXTLINE\nint twice")
 ORPHAN = "int orphan() { return 1; }\n"

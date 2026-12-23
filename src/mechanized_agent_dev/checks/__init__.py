@@ -11,6 +11,7 @@ from mechanized_agent_dev.checks import (
     cpp_test_guards,
     csharp_build,
     csharp_comments,
+    csharp_mutation,
     csharp_test_first,
     csharp_test_guards,
     language_scope,
@@ -46,7 +47,6 @@ PYTHON = kit.Kit(
     ),
 )
 
-CSHARP_NOT_BUILT = "まだ作っていない。C# では、この種類の誤りは機械では止まらない"
 CPP = kit.Kit(
     "cpp",
     cpp.SUFFIXES,
@@ -75,7 +75,7 @@ CSHARP = kit.Kit(
         kit.has("test-settings", csharp_test_guards.SETTINGS_NAME, csharp_test_guards.run_settings),
         kit.has("test-strength", csharp_test_guards.STRENGTH_NAME, csharp_test_guards.run_strength),
         kit.has("test-first", csharp_test_first.NAME, csharp_test_first.run),
-        kit.lacks("mutation", CSHARP_NOT_BUILT),
+        kit.has("mutation", csharp_mutation.NAME, csharp_mutation.run),
     ),
 )
 

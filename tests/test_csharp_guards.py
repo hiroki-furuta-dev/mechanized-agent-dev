@@ -251,4 +251,4 @@ def test_the_csharp_kit_has_the_two_guards() -> None:
     names = checks.CSHARP.checks()
     assert names[guards.SETTINGS_NAME] is guards.run_settings and names[guards.STRENGTH_NAME] is guards.run_strength
     assert (guards.SETTINGS_NAME, guards.STRENGTH_NAME) == ("csharp-test-settings", "csharp-test-strength")
-    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == ["mutation"]
+    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == []

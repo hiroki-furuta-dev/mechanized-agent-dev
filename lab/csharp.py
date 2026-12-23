@@ -10,6 +10,7 @@ TESTS = "dotnet-test"
 STRENGTH = "csharp-test-strength"
 SETTINGS = "csharp-test-settings"
 FIRST = "csharp-test-first"
+MUTATION = "csharp-mutation"
 ONE_LANGUAGE = 'language = "python"'
 BY_PLACE = 'languages = { "calc.py" = "python", "tests/" = "python", "core/" = "csharp" }'
 LIBRARY = """\
@@ -87,24 +88,38 @@ HALF_TEST = TEST.replace(
     "    [Fact]\n    public void HalfRoundsDown() => Assert.Equal(4, Scaler.Half(9));\n\n"
     "    [Fact]\n    public void TwiceKeepsZero",
 )
+NAMED_SOURCE = SOURCE.replace(BODY, BODY + "\n    public static string Name() => nameof(Scaler);\n")
+BOUNDED_SOURCE = SOURCE.replace(
+    BODY, BODY + "\n    public static int Bounded(int value) => value > 100 ? 100 : value;\n"
+)
+BOUNDED_LOW_TEST = HALF_TEST.replace(
+    "HalfRoundsDown() => Assert.Equal(4, Scaler.Half(9))",
+    "BoundedKeepsLow() => Assert.Equal(5, Scaler.Bounded(5))",
+)
+BOUNDED_TEST = HALF_TEST.replace(
+    "    public void HalfRoundsDown() => Assert.Equal(4, Scaler.Half(9));\n",
+    "    public void BoundedStopsAtTheTop()\n    {\n        Assert.Equal(100, Scaler.Bounded(100));\n"
+    "        Assert.Equal(100, Scaler.Bounded(101));\n    }\n",
+)
 LITERALS = SOURCE.replace(
     BODY,
     '    private const string Plain = "// kept /* as text */";\n'
     '    private const string Verbatim = @"c:\\dir // ""quoted"" /* kept";\n'
     '    private const string Raw = """// "kept" /* too""";\n\n'
-    "    public static int Twice(int value) =>\n"
-    "        Plain.Length + Verbatim.Length > Raw.Length ? value + value : value * 2;\n",
+    "    public static int Twice(int value) => value + value;\n\n"
+    "    public static string Joined() => string.Concat(Plain, Verbatim, Raw);\n",
 )
 UNUSED = SOURCE.replace(
     BODY,
-    "    public static int Twice(int value)\n    {\n        int spare = 3;\n        return value + value;\n    }\n",
+    "    public static int Twice(int value)\n    {\n"
+    '        string spare = "later";\n        return value + value;\n    }\n',
 )
 LOOSE = SOURCE.replace(
     BODY,
     "    public static int Twice(int value)\n    {\n        var items = new List<int> { value };\n"
     "        return items.Count() + value + value - 1;\n    }\n",
 )
-WRONG = SOURCE.replace("=> value + value", "=> value > 3 ? value * 3 : value + value")
+WRONG = SOURCE.replace("=> value + value", "=> value")
 CRAMPED = SOURCE.replace(BODY, "  public static int Twice(int value)   =>   value + value;\n")
 SILENCED = "#pragma warning disable CS0219\n" + UNUSED
 ORPHAN = """\
@@ -112,7 +127,7 @@ namespace Scale;
 
 public static class Orphan
 {
-    public static int One() => 1;
+    public static string Name() => nameof(Orphan);
 }
 """
 LOOSE_TEST = TEST.replace("Assert.Equal(8, Scaler.Twice(4))", "Assert.True(Scaler.Twice(4) > 0)")
@@ -193,7 +208,18 @@ SCENARIOS = (
     sharp(
         "C# に、変更の前でも通る新しいテストを、ソースの変更と一緒に足す",
         BLOCK,
-        {"core/Scale/Scaler.cs": HALF_SOURCE, "core/Scale.Tests/ScalerTests.cs": SIX_TEST},
+        {"core/Scale/Scaler.cs": NAMED_SOURCE, "core/Scale.Tests/ScalerTests.cs": SIX_TEST},
         FIRST,
+    ),
+    sharp(
+        "C# に、境目をテストで確かめた関数を足す",
+        ALLOW,
+        {"core/Scale/Scaler.cs": BOUNDED_SOURCE, "core/Scale.Tests/ScalerTests.cs": BOUNDED_TEST},
+    ),
+    sharp(
+        "C# に、テストが境目を確かめない関数を足す",
+        BLOCK,
+        {"core/Scale/Scaler.cs": BOUNDED_SOURCE, "core/Scale.Tests/ScalerTests.cs": BOUNDED_LOW_TEST},
+        MUTATION,
     ),
 )
