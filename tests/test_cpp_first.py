@@ -46,6 +46,28 @@ def test_the_tests_of_a_build_are_listed_by_name(native: lab.Repo) -> None:
     assert first.passed_on(native.path, ["scale_test"]) == []
 
 
+def test_a_case_passes_by_its_status_and_the_absence_of_trouble(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = (
+        '<testsuite><testcase name="plain" status="run" />'
+        '<testcase name="rich" status="run"><properties /><system-out /><system-err /><other /></testcase>'
+        '<testcase name="failed" status="fail"><failure /></testcase>'
+        '<testcase name="odd" status="run"><failure /></testcase>'
+        '<testcase name="broken" status="run"><error /></testcase>'
+        '<testcase name="skipped" status="run"><skipped /></testcase>'
+        '<testcase name="disabled" status="disabled" /></testsuite>'
+    )
+
+    def run(arguments: list[str], _cwd: Path) -> tuple[int, tuple[str, ...]]:
+        Path(arguments[-1]).write_text(report, encoding="utf-8")
+        return 0, ()
+
+    monkeypatch.setattr(cpp, "run", run)
+    names = ["rich", "plain", "failed", "odd", "broken", "skipped", "disabled", "absent"]
+    assert first.passed_on(tmp_path, names) == ["rich", "plain"]
+
+
 def test_only_tests_that_ran_and_did_not_fail_count_as_passed(native: lab.Repo) -> None:
     native.write("native/src/scale.cpp", scenarios.WRONG)
     build = cpp.build(context(native), "native")

@@ -1507,6 +1507,14 @@ CANARIES = (
         BYPASSED,
     ),
     Canary(
+        "C++ のテストの、変数に受けた比較を数えない",
+        "checks/cpp_test_guards.py",
+        "    asserts, exact = checks(text)",
+        '    asserts, exact = checks(re.sub(r"\\bbool \\w+ = [^;]*;", "", text))',
+        by_name("C++ のテストの、変数に受けた確認を、値を見ない形に弱める"),
+        BYPASSED,
+    ),
+    Canary(
         "C# の、変えても落ちない場所を数えない",
         "checks/csharp_mutation.py",
         "        if seen == ALIVE",

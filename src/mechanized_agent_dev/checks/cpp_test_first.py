@@ -12,6 +12,7 @@ from mechanized_agent_dev.model import Context, Result
 NAME = "cpp-test-first"
 LISTED = re.compile(r"^\s*Test\s+#\d+:\s+(\S+)\s*$", re.MULTILINE)
 PASSED = "run"
+TROUBLES = ("failure", "error", "skipped")
 FIX = (
     "直し方: 新しいテストは、今回の変更が無いと落ちるものにする(変更の前のコードに当てて、落ちることを確かめてある。"
     "ビルドできないことも「落ちる」に数える)。既にある振る舞いのテストを足すだけなら、ソースの変更とは別の commit に分ける"
@@ -36,8 +37,12 @@ def passed_on(directory: Path, names: list[str]) -> list[str]:
             tree = ElementTree.parse(report)
         except (FileNotFoundError, ElementTree.ParseError):
             return []
-    cases = {str(case.get("name")): case for case in tree.iter("testcase")}
-    return [name for name in names if name in cases and cases[name].get("status") == PASSED and len(cases[name]) <= 2]
+    passed = {
+        str(case.get("name"))
+        for case in tree.iter("testcase")
+        if case.get("status") == PASSED and all(case.find(trouble) is None for trouble in TROUBLES)
+    }
+    return [name for name in names if name in passed]
 
 
 def carried(after: Path, before: Path, paths: list[str]) -> None:
