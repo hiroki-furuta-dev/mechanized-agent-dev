@@ -100,6 +100,28 @@ def test_strength_counts_cases_checks_exact_checks_and_skips() -> None:
     assert guards.measure("tests/a.cpp", None) == Strength()
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("bool t() { const bool ok = true; return ok; }", (0, 0)),
+        ("if (word == kind) { found = 1; }\nreturn found;", (0, 0)),
+        ("if (word == kind) found = 1; return found;", (0, 0)),
+        ("while (g(a) != b) { next(); }", (0, 0)),
+        ("std::vector<std::map<int, int>> x = p->all() << 2 >> 1; x <<= 1; x >>= 1;", (0, 0)),
+        ("auto o = a <=> b; bool operator==(const X &) const = default; bool operator<(X y);", (0, 0)),
+        ("bool operator <=(X y); bool operator<=>(X y);", (0, 0)),
+        ("#if A == 1 && \\\n    B == 2\n#endif\nint c;", (0, 0)),
+        ("EXPECT_TRUE(ok); EXPECT_EQ(a, b); EXPECT_NE(a, b);", (3, 1)),
+        ("EXPECT_EQ(a == b, c); EXPECT_NEAR(x < y, z, 1);", (2, 2)),
+        ("CHECK(f(a) != b); return c == d;", (2, 1)),
+        ("CHECK(a); return (c == d", (2, 1)),
+        ("MY_CHECK(a); UNCHECK(b);", (0, 0)),
+    ],
+)
+def test_macros_are_counted_and_loops_types_and_definitions_are_not(code: str, expected: tuple[int, int]) -> None:
+    assert guards.measure("tests/a.cpp", code) == Strength(asserts=expected[0], exact=expected[1])
+
+
 def test_strength_ignores_comments_and_text_but_keeps_numbers() -> None:
     hidden = '// EXPECT_EQ(a, b);\n/* TEST(A, B) */\nconst char *s = "ASSERT_TRUE(x) DISABLED_y";\nint n = 1\'000;\n'
     assert guards.measure("tests/a.cpp", hidden) == Strength()
