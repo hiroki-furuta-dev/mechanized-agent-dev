@@ -39,6 +39,16 @@ FIX = (
 )
 
 
+def unsound(tests: str) -> str:
+    return (
+        "コードを変える前から、ファイルの写しの上でビルドかテストが通らないので、"
+        "テストが変更を見つけるかを確かめられない。"
+        f"直し方: {tests} の検査が落ちているなら、先にそれを直す。"
+        "通っているなら、ビルドとテストが、実行する場所で変わるもの"
+        "(git の管理の外のファイル、.git、環境変数)に頼らないようにする"
+    )
+
+
 def masked(source: str) -> tuple[str, list[tuple[int, int]]]:
     text, numbers = list(source), list[tuple[int, int]]()
     for match in TOKEN.finditer(source):
@@ -118,14 +128,14 @@ def inside(path: str, home: str) -> bool:
     return home == "." or path.startswith(f"{home}/")
 
 
-def survivors(directory: Path, home: str, picked: list[Mutant]) -> tuple[int, list[Mutant]]:
+def survivors(directory: Path, home: str, picked: list[Mutant]) -> tuple[int, list[Mutant]] | None:
     mine = [mutant for mutant in picked if inside(mutant.path, home)]
     if not mine or not (directory / home / cpp.PROJECT).is_file():
         return 0, []
     build = cpp.assemble(directory / home)
     sound, seconds = tests_pass(build.directory, SHORTEST * 6) if build.ok else (False, 0.0)
     if not sound:
-        return 0, []
+        return None
     limit = max(SHORTEST, round(seconds * 3) + 5)
     outcomes = [(mutant, verdict(directory, home, build, mutant, limit)) for mutant in mine]
     alive = [mutant for mutant, outcome in outcomes if outcome == ALIVE]
@@ -152,9 +162,13 @@ def run(context: Context) -> Result:
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
         picked = chosen(found, LIMIT)
         for home in cpp.projects(context):
-            count, left = survivors(directory, home, picked)
-            tried += count
-            alive.extend(left)
+            if not any(inside(mutant.path, home) for mutant in picked) or not cpp.build(context, home).ok:
+                continue
+            seen = survivors(directory, home, picked)
+            if seen is None:
+                return Result(NAME, False, tried, (unsound("ctest"),))
+            tried += seen[0]
+            alive.extend(seen[1])
     if not alive:
         return Result(NAME, True, tried)
     messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)

@@ -28,6 +28,7 @@ def native(bare: lab.Repo) -> lab.Repo:
 
 
 def context(repo: lab.Repo, *changed: str, after: str = "worktree") -> Context:
+    cpp.built.clear()
     settings = Config(None, (), languages=(("native/", "cpp"),))
     return Context(repo.path, settings, changed, False, frozenset(), after=after, language="cpp")
 
@@ -151,9 +152,6 @@ def test_a_mutant_that_never_ends_is_stopped_and_counts_as_killed(native: lab.Re
 def test_changes_that_cannot_be_examined_pass_with_zero(native: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     assert judged(native, {TEST: scenarios.BOUNDED_TEST}) == (True, 0, ())
     assert mutation.run(context(native, "other/a.cpp")).count == 0
-    native.write(SOURCE, scenarios.WRONG)
-    assert judged(native, {SOURCE: scenarios.WRONG}) == (True, 0, ())
-    native.write(SOURCE, scenarios.UNUSED)
     assert judged(native, {SOURCE: scenarios.UNUSED}) == (True, 0, ())
 
     def without_ctest(name: str) -> str | None:
@@ -161,6 +159,59 @@ def test_changes_that_cannot_be_examined_pass_with_zero(native: lab.Repo, monkey
 
     monkeypatch.setattr(cpp, "tool", without_ctest)
     assert judged(native, {**BOUNDED, TEST: scenarios.BOUNDED_LOW_TEST}) == (True, 0, ())
+
+
+def test_a_change_whose_tests_already_fail_cannot_be_examined_and_fails(native: lab.Repo) -> None:
+    wrong = scenarios.SOURCE.replace("value + value", "value * 3")
+    assert judged(native, {SOURCE: wrong}) == (False, 0, (mutation.unsound("ctest"),))
+
+
+@pytest.mark.parametrize(
+    ("header", "test"),
+    [
+        ('#include "local.hpp"\n', scenarios.BOUNDED_TEST),
+        (
+            "#include <fstream>\n#include <string>\n",
+            scenarios.BOUNDED_TEST.replace(
+                "twice(4) == 8", 'twice(4) == 8 && std::ifstream(std::string(__FILE__) + ".local").good()'
+            ),
+        ),
+    ],
+)
+def test_a_copy_without_the_files_git_ignores_fails_though_the_real_tree_passes(
+    header: str, test: str, native: lab.Repo
+) -> None:
+    native.write(".gitignore", "local.hpp\n*.local\n")
+    native.write("native/tests/local.hpp", "#pragma once\n")
+    native.write(TEST + ".local", "here\n")
+    files = {**BOUNDED, TEST: header + test}
+    found = judged(native, files)
+    assert checks.CPP.checks()["ctest"](context(native, *files)).ok is True
+    assert found == (False, 0, (mutation.unsound("ctest"),))
+    assert "ctest の検査" in found[2][0]
+
+
+def test_only_projects_that_hold_mutants_and_build_are_examined(
+    native: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built, asked = list[str](), list[str]()
+
+    def projects(_context: Context) -> tuple[str, ...]:
+        return "far", "native", "."
+
+    def build(found: Context, home: str) -> cpp.Build:
+        built.append(home)
+        return cpp.Build(found.root, home == ".", ())
+
+    def survivors(_directory: Path, home: str, _picked: list[Mutant]) -> tuple[int, list[Mutant]]:
+        asked.append(home)
+        return 2, []
+
+    monkeypatch.setattr(cpp, "projects", projects)
+    monkeypatch.setattr(cpp, "build", build)
+    monkeypatch.setattr(mutation, "survivors", survivors)
+    assert judged(native, BOUNDED) == (True, 2, ())
+    assert built == ["native", "."] and asked == ["."]
 
 
 def test_the_cpp_kit_has_every_kind_of_check() -> None:
@@ -266,10 +317,10 @@ def test_a_project_is_examined_only_when_it_holds_mutants_and_its_tests_pass(
     state["seconds"] = 2.0
     assert mutation.survivors(tmp_path, "native", [one]) == (1, []) and judged_with[-1] == ("native/a.cpp", 11)
     state["sound"] = False
-    assert mutation.survivors(tmp_path, "native", [one]) == (0, []) and len(judged_with) == 5
+    assert mutation.survivors(tmp_path, "native", [one]) is None and len(judged_with) == 5
     state.update({"sound": True, "built": False})
     before = len(limits)
-    assert mutation.survivors(tmp_path, "native", [one]) == (0, []) and len(limits) == before
+    assert mutation.survivors(tmp_path, "native", [one]) is None and len(limits) == before
 
 
 def test_a_tree_that_cannot_be_read_passes_with_zero(native: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:

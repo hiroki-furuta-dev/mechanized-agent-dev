@@ -11,7 +11,7 @@ from lab import csharp as scenarios
 from lab import repo as lab
 from mechanized_agent_dev import checks, csharp
 from mechanized_agent_dev.checks import csharp_mutation as mutation
-from mechanized_agent_dev.checks.cpp_mutation import ALIVE, KILLED, UNBUILT
+from mechanized_agent_dev.checks.cpp_mutation import ALIVE, KILLED, UNBUILT, unsound
 from mechanized_agent_dev.checks.python_mutation import Mutant
 from mechanized_agent_dev.model import Config, Context, Result
 
@@ -276,10 +276,10 @@ def test_the_committed_text_is_read_for_a_commit(sharp: lab.Repo, monkeypatch: p
     assert mutation.run(found) == Result("csharp-mutation", True, 3)
 
 
-def test_tests_that_do_not_pass_in_the_copy_are_said_out_loud(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_copy_whose_tests_do_not_pass_fails_and_says_why(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     files = {SOURCE: scenarios.BOUNDED_SOURCE}
     faked(monkeypatch, {}, sound=False)
-    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (mutation.UNSOUND,))
+    assert judged(sharp, files) == Result("csharp-mutation", False, 0, (unsound("dotnet-test"),))
 
 
 def test_changes_that_cannot_be_examined_pass_with_zero(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:

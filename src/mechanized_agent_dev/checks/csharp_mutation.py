@@ -5,7 +5,17 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from mechanized_agent_dev import csharp, gitio, scope, tools
-from mechanized_agent_dev.checks.cpp_mutation import ALIVE, KILLED, SWAPS, UNBUILT, WHOLE, inside, placed, swapped
+from mechanized_agent_dev.checks.cpp_mutation import (
+    ALIVE,
+    KILLED,
+    SWAPS,
+    UNBUILT,
+    WHOLE,
+    inside,
+    placed,
+    swapped,
+    unsound,
+)
 from mechanized_agent_dev.checks.csharp_comments import TOKEN
 from mechanized_agent_dev.checks.csharp_test_guards import is_test_file
 from mechanized_agent_dev.checks.python_mutation import Mutant, changed_lines, chosen, scratch
@@ -25,11 +35,6 @@ FIX = (
     "振る舞いを持たない行なら、その行を消す。"
     f"この検査は、変更した行の演算子と数を、多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(dotnet test)を実行する。"
     "変えるとビルドできなくなる場所は数えない"
-)
-UNSOUND = (
-    "コードを変える前から、ファイルの写しの上でテストが通らないので、テストが変更を見つけるかを確かめていない。"
-    "直し方: dotnet-test の検査が落ちているなら、先にそれを直す。"
-    "通っているなら、テストが、実行する場所で変わるもの(git の管理の外のファイル、.git、環境変数)に頼らないようにする"
 )
 
 
@@ -135,7 +140,7 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
         return Result(NAME, True, 0)
     trials = prepared(directory, targets)
     if trials is None:
-        return Result(NAME, True, 0, (UNSOUND,))
+        return Result(NAME, False, 0, (unsound("dotnet-test"),))
     outcomes = [(mutant, verdict(directory, trials, mutant)) for mutant in picked]
     tried = sum(1 for _mutant, seen in outcomes if seen != UNBUILT)
     messages = tuple(
