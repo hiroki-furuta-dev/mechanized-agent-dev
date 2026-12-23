@@ -47,7 +47,7 @@ MEMORY_VARIABLE = "MAD_TEST_MEMORY_MB"
 MEMORY_SHARE = 0.5
 MEMORY_CODE = 137
 MEGABYTE = 1024 * 1024
-PAGE = os.sysconf("SC_PAGE_SIZE")
+DEFAULT_PAGE = 4096
 PROCESSES = Path("/proc")
 POLL = 0.5
 OVER_MEMORY = (
@@ -55,6 +55,20 @@ OVER_MEMORY = (
     "直し方: 止まらないループや、際限なく増える一覧が無いかを確かめる。テストが本当にこの量を使うなら、"
     "環境変数 MAD_TEST_MEMORY_MB に上限(MB)を書いて実行する(既定は機械のメモリの半分)"
 )
+UNWATCHED = (
+    "この機械には /proc が無いので、テストの実行が使うメモリを見張っていない"
+    "(上限を超えても止まらない。環境変数 MAD_TEST_MEMORY_MB も働かない)。時間の上限は働く"
+)
+
+
+def system_value(name: str) -> int | None:
+    try:
+        return os.sysconf(name)
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+PAGE = system_value("SC_PAGE_SIZE") or DEFAULT_PAGE
 
 
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
@@ -82,7 +96,12 @@ def owned(context: Context, *patterns: str) -> tuple[str, ...]:
 
 def output(root: Path, name: str, *args: str) -> tuple[int, str]:
     proc = subprocess.run(
-        [sys.executable, "-P", "-m", name, *args], cwd=root, capture_output=True, text=True, check=False
+        [sys.executable, "-P", "-m", name, *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
     )
     return proc.returncode, proc.stdout + proc.stderr
 
@@ -99,7 +118,7 @@ def module(root: Path, name: str, *args: str) -> tuple[int, tuple[str, ...]]:
 
 
 def deadline(timeout: float | None) -> Callable[[], None] | None:
-    if timeout is None:
+    if timeout is None or not hasattr(signal, "alarm"):
         return None
 
     def arm() -> None:
@@ -112,10 +131,16 @@ def memory_limit() -> int | None:
     asked = os.environ.get(MEMORY_VARIABLE, "")
     if asked.isdigit() and int(asked) > 0:
         return int(asked) * MEGABYTE
-    try:
-        return int(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * MEMORY_SHARE)
-    except (ValueError, OSError):
-        return None
+    pages, size = system_value("SC_PHYS_PAGES"), system_value("SC_PAGE_SIZE")
+    return None if pages is None or size is None else int(pages * size * MEMORY_SHARE)
+
+
+def watches_memory(table: Path) -> bool:
+    return (table / "self" / "statm").is_file()
+
+
+def gaps() -> tuple[str, ...]:
+    return () if watches_memory(PROCESSES) else (UNWATCHED,)
 
 
 def session_memory(session: int, table: Path) -> int:
@@ -130,7 +155,17 @@ def session_memory(session: int, table: Path) -> int:
     return pages * PAGE
 
 
+def stop_tree(process: int) -> bool:
+    command = ["taskkill", "/T", "/F", "/PID", str(process)]
+    try:
+        return subprocess.run(command, capture_output=True, check=False).returncode == 0
+    except OSError:
+        return False
+
+
 def stop_session(session: int) -> bool:
+    if not hasattr(os, "killpg"):
+        return stop_tree(session)
     try:
         os.killpg(session, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
@@ -149,6 +184,8 @@ def watch(session: int, limit: int, done: threading.Event, over: threading.Event
 def guarded(
     arguments: list[str], cwd: Path, env: dict[str, str], timeout: float | None, limit: int | None
 ) -> subprocess.CompletedProcess[str]:
+    if not watches_memory(PROCESSES):
+        limit = None
     process = subprocess.Popen(
         arguments,
         cwd=cwd,
@@ -156,6 +193,7 @@ def guarded(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        errors="replace",
         start_new_session=True,
         preexec_fn=deadline(timeout),
     )
