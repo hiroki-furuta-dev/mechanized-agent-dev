@@ -30,6 +30,14 @@ STRICT = (
     "-p:EnforceCodeStyleInBuild=true",
     "-consoleloggerparameters:NoSummary",
 )
+LENIENT = (
+    "-p:UseSharedCompilation=false",
+    "-p:RunAnalyzers=false",
+    "-p:TreatWarningsAsErrors=false",
+    "-p:WarningsAsErrors=",
+    "-p:Nullable=enable",
+    "-consoleloggerparameters:NoSummary",
+)
 DIAGNOSTIC = re.compile(
     r"^\s*(?P<where>.*?)\s*:\s*(?:error|warning)\s+(?P<code>[A-Za-z]+)\d+\s*:\s*(?P<what>.*?)(?:\s+\[[^\]]*\])?$"
 )
@@ -76,9 +84,9 @@ def targets(context: Context) -> tuple[str, ...]:
     return chosen(tools.owned(context, *SOLUTIONS), tools.owned(context, *PROJECTS))
 
 
-def run(arguments: list[str], cwd: Path, artifacts: Path) -> tuple[int, tuple[str, ...]]:
+def run(arguments: list[str], cwd: Path, artifacts: Path, timeout: float | None = None) -> tuple[int, tuple[str, ...]]:
     env = {**os.environ, **QUIET, ARTIFACTS: str(artifacts)}
-    code, text = tools.watched(arguments, cwd, env)
+    code, text = tools.watched(arguments, cwd, env, timeout)
     return code, tuple(text.strip().splitlines())
 
 
@@ -88,10 +96,10 @@ def whitespace(root: Path, target: str, verify: bool) -> tuple[int, tuple[str, .
         return run([str(tool()), "format", "whitespace", target, "--no-restore", *check], root, Path(directory))
 
 
-def assemble(root: Path, target: str) -> Build:
+def assemble(root: Path, target: str, options: tuple[str, ...] = STRICT) -> Build:
     directory = Path(tempfile.mkdtemp(prefix="mad-csharp-"))
     atexit.register(shutil.rmtree, directory, ignore_errors=True)
-    code, lines = run([str(tool()), "build", target, *STRICT], root, directory)
+    code, lines = run([str(tool()), "build", target, *options], root, directory)
     return Build(directory, code == 0, tuple(dict.fromkeys(lines)))
 
 

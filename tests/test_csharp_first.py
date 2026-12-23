@@ -222,4 +222,4 @@ def test_the_build_of_the_run_is_reused_for_changes_not_yet_committed(sharp: lab
 
 def test_the_csharp_kit_has_the_test_first_check() -> None:
     assert checks.CSHARP.checks()[first.NAME] is first.run and first.NAME == "csharp-test-first"
-    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == ["mutation"]
+    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == []

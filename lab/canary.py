@@ -1506,6 +1506,14 @@ CANARIES = (
         by_name("C++ に、テストが境目を確かめない関数を足す"),
         BYPASSED,
     ),
+    Canary(
+        "C# の、変えても落ちない場所を数えない",
+        "checks/csharp_mutation.py",
+        "        if seen == ALIVE",
+        "        if False",
+        by_name("C# に、テストが境目を確かめない関数を足す"),
+        BYPASSED,
+    ),
 )
 
 

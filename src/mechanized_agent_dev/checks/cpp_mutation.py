@@ -50,13 +50,17 @@ def masked(source: str) -> tuple[str, list[tuple[int, int]]]:
     return "".join(text), numbers
 
 
-def edits(source: str) -> list[tuple[int, int, str, str]]:
-    code, numbers = masked(source)
-    found = [
+def swapped(code: str, swaps: tuple[tuple[re.Pattern[str], str, str], ...]) -> list[tuple[int, int, str, str]]:
+    return [
         (match.start(), match.end(), replacement, what)
-        for pattern, replacement, what in SWAPS
+        for pattern, replacement, what in swaps
         for match in pattern.finditer(code)
     ]
+
+
+def edits(source: str) -> list[tuple[int, int, str, str]]:
+    code, numbers = masked(source)
+    found = swapped(code, SWAPS)
     for start, end in numbers:
         literal = source[start:end]
         if WHOLE.fullmatch(literal):
@@ -64,17 +68,22 @@ def edits(source: str) -> list[tuple[int, int, str, str]]:
     return sorted(found)
 
 
-def mutants(path: str, source: str, lines: frozenset[int] | None) -> list[Mutant]:
-    code, _numbers = masked(source)
+def placed(
+    path: str, source: str, code: str, changes: list[tuple[int, int, str, str]], lines: frozenset[int] | None
+) -> list[Mutant]:
     rows = code.splitlines()
     found = list[Mutant]()
-    for start, end, replacement, what in edits(source):
+    for start, end, replacement, what in changes:
         line = source.count("\n", 0, start) + 1
         directive = rows[line - 1].lstrip().startswith("#")
         if directive or (lines is not None and line not in lines):
             continue
         found.append(Mutant(path, line, what, source[:start] + replacement + source[end:]))
     return found
+
+
+def mutants(path: str, source: str, lines: frozenset[int] | None) -> list[Mutant]:
+    return placed(path, source, masked(source)[0], edits(source), lines)
 
 
 def is_source(path: str) -> bool:
