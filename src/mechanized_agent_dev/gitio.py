@@ -50,6 +50,17 @@ def has_ref(repo: Path, ref: str) -> bool:
     return proc.returncode == 0
 
 
+def commit_of(repo: Path, ref: str) -> str:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "-q", ref], cwd=repo, capture_output=True, text=True, check=False
+    )
+    return proc.stdout.strip()
+
+
+def all_files(repo: Path) -> tuple[str, ...]:
+    return tuple(sorted(set(_names(_git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")))))
+
+
 def archive(repo: Path, ref: str) -> bytes | None:
     proc = subprocess.run(["git", "archive", "--format=tar", ref], cwd=repo, capture_output=True, check=False)
     return proc.stdout if proc.returncode == 0 else None

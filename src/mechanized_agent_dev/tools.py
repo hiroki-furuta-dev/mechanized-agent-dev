@@ -8,8 +8,10 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from mechanized_agent_dev import gitio, scope
@@ -71,6 +73,31 @@ def system_value(name: str) -> int | None:
 PAGE = system_value("SC_PAGE_SIZE") or DEFAULT_PAGE
 
 
+class OutOfTimeError(Exception):
+    pass
+
+
+@dataclass
+class Allowance:
+    ends: float | None = None
+
+    def left(self) -> float | None:
+        return None if self.ends is None else self.ends - time.monotonic()
+
+
+ALLOWANCE = Allowance()
+
+
+@contextmanager
+def within(seconds: float) -> Generator[None]:
+    before = ALLOWANCE.ends
+    ALLOWANCE.ends = time.monotonic() + seconds
+    try:
+        yield
+    finally:
+        ALLOWANCE.ends = before
+
+
 def files(root: Path, *patterns: str) -> tuple[str, ...]:
     proc = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *patterns],
@@ -95,14 +122,7 @@ def owned(context: Context, *patterns: str) -> tuple[str, ...]:
 
 
 def output(root: Path, name: str, *args: str) -> tuple[int, str]:
-    proc = subprocess.run(
-        [sys.executable, "-P", "-m", name, *args],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        errors="replace",
-        check=False,
-    )
+    proc = guarded([sys.executable, "-P", "-m", name, *args], root, dict(os.environ), None, None)
     return proc.returncode, proc.stdout + proc.stderr
 
 
@@ -182,30 +202,43 @@ def watch(session: int, limit: int, done: threading.Event, over: threading.Event
 
 
 def guarded(
-    arguments: list[str], cwd: Path, env: dict[str, str], timeout: float | None, limit: int | None
+    arguments: list[str],
+    cwd: Path,
+    env: dict[str, str],
+    timeout: float | None,
+    limit: int | None,
+    given: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    left = ALLOWANCE.left()
+    if left is not None and left <= 0:
+        raise OutOfTimeError(arguments[0])
+    shortened = left is not None and (timeout is None or left < timeout)
+    allowed = left if shortened else timeout
     if not watches_memory(PROCESSES):
         limit = None
     process = subprocess.Popen(
         arguments,
         cwd=cwd,
         env=env,
+        stdin=None if given is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
         start_new_session=True,
-        preexec_fn=deadline(timeout),
+        preexec_fn=deadline(allowed if given is None else None),
     )
     done, over = threading.Event(), threading.Event()
     watcher = threading.Thread(target=watch, args=(process.pid, limit or 0, done, over, PROCESSES), daemon=True)
     if limit is not None:
         watcher.start()
     try:
-        out, err = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+        out, err = process.communicate(given, timeout=allowed)
+    except BaseException as error:
         stop_session(process.pid)
         process.communicate()
+        if shortened and isinstance(error, subprocess.TimeoutExpired):
+            raise OutOfTimeError(arguments[0]) from error
         raise
     finally:
         done.set()
