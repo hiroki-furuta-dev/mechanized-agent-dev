@@ -189,7 +189,7 @@ def scratch(root: Path, after: str | None) -> Generator[Path | None]:
 
 
 def test_files(directory: Path) -> list[str]:
-    names = sorted(str(path.relative_to(directory)) for path in directory.rglob("*.py"))
+    names = sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*.py"))
     return [
         name
         for name in names

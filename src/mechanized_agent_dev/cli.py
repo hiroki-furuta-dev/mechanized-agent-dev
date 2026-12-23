@@ -2,6 +2,7 @@ import argparse
 import datetime
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
@@ -32,6 +33,8 @@ ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
 EMPTY = checks.EMPTY
 SLOW_SECONDS = 1.0
 SLOW_LABEL = "所要時間(1秒以上かかった検査。長い順)"
+UTF8_VARIABLE = "PYTHONUTF8"
+ENTRY = "import sys; from mechanized_agent_dev import cli; sys.exit(cli.main())"
 PYTHON = "python"
 CPP = "cpp"
 CSHARP = "csharp"
@@ -116,7 +119,7 @@ def parser() -> argparse.ArgumentParser:
     )
     distant.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="実行する検査のコマンド")
     commands.add_parser(
-        "format", help="Python と C++ のファイルの書式を直す(Python は import の並びを含む。意味は変えない)"
+        "format", help="Python と C++ と C# のファイルの書式を直す(Python は import の並びを含む。意味は変えない)"
     )
     start = commands.add_parser(
         "init",
@@ -316,7 +319,18 @@ def render(ok: bool, results: Sequence[Result], notes: Sequence[str]) -> str:
     return "\n".join(lines)
 
 
+def needs_utf8(system: str, utf8_mode: int) -> bool:
+    return system == "nt" and utf8_mode == 0
+
+
+def in_utf8(arguments: Sequence[str]) -> int:
+    command = [sys.executable, "-P", "-X", "utf8", "-c", ENTRY, *arguments]
+    return subprocess.run(command, env={**os.environ, UTF8_VARIABLE: "1"}, check=False).returncode
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    if needs_utf8(os.name, sys.flags.utf8_mode):
+        return in_utf8(sys.argv[1:] if argv is None else argv)
     args = options(argv)
     if args.command == "hook":
         text = sys.stdin.read()
@@ -385,6 +399,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     spent = list[tuple[str, float]]()
     try:
         ok, results, notes = run_checks(context, selected, spent)
+        notes = (*notes, *tools.gaps())
     except gitio.GitError as error:
         print(error, file=sys.stderr)
         return 2
