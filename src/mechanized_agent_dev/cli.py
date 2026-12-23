@@ -20,6 +20,7 @@ from mechanized_agent_dev import (
     init,
     kit,
     lessons,
+    passed,
     remote,
     scope,
     stop,
@@ -63,6 +64,11 @@ def parser() -> argparse.ArgumentParser:
     source = check.add_mutually_exclusive_group()
     source.add_argument("--staged", action="store_true", help="差分をインデックスから読む(commit の前の検査)")
     source.add_argument("--base", metavar="REF", help="差分を REF...HEAD から読む(CI)")
+    source.add_argument(
+        "--since",
+        metavar="REF",
+        help="差分を、REF から作業ツリーまで読む(終わる前の hook と同じ範囲。hook が時間切れで差し戻したときに使う)",
+    )
     check.add_argument("--json", action="store_true", help="結果を JSON で出す")
     check.add_argument(
         "--fast",
@@ -142,6 +148,7 @@ class Options:
     command: str
     staged: bool
     base: str | None
+    since: str | None
     as_json: bool
     fast: bool
     event: str
@@ -158,6 +165,7 @@ def options(argv: Sequence[str] | None) -> Options:
     space = vars(parser().parse_args(argv))
     command: object = space.get("command")
     base: object = space.get("base")
+    since: object = space.get("since")
     kind: object = space.get("kind")
     what: object = space.get("what")
     name: object = space.get("name")
@@ -168,6 +176,7 @@ def options(argv: Sequence[str] | None) -> Options:
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
         base=base if isinstance(base, str) else None,
+        since=since if isinstance(since, str) else None,
         as_json=space.get("json") is True,
         fast=space.get("fast") is True,
         event=str(space.get("event")),
@@ -381,8 +390,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.base:
             changed = gitio.changed_since(root, args.base)
             before_ref, after = gitio.merge_base(root, args.base), "head"
+        elif args.since:
+            changed, before_ref = gitio.changed_against(root, args.since), args.since
         else:
             changed = gitio.changed_worktree(root)
+        whole = after == "worktree" and not args.fast and (args.since is not None or gitio.has_ref(root, "HEAD"))
+        examined = passed.key(root, before_ref) if whole else ""
     except (ConfigError, gitio.GitError) as error:
         print(error, file=sys.stderr)
         return 2
@@ -405,6 +418,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if ok and args.staged:
         gitio.remember_checked_tree(root)
+    allowed = context.allow_protected or context.allow_weakening
+    if ok and whole and not allowed and passed.key(root, before_ref) == examined:
+        passed.remember(root, examined)
     if args.as_json:
         print(
             json.dumps(

@@ -5,11 +5,12 @@ import re
 import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons
+from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons, passed, tools
 from mechanized_agent_dev.checks import ledger
 from mechanized_agent_dev.model import Config, ConfigError, Context, Result
 
@@ -17,6 +18,7 @@ REVIEWER_FLAG = "MAD_REVIEWER"
 REVIEWER_COMMAND = "MAD_REVIEWER_COMMAND"
 DEFAULT_REVIEWER = ("claude", "-p", "--disallowedTools", "*", "--max-turns", "1", "--output-format", "json")
 REVIEWER_TIMEOUT_SECONDS = 300
+STOP_SECONDS = 540.0
 STATE_FILE = "mad-stop-state.json"
 UNRESOLVED_FILE = "mad-unresolved.jsonl"
 LIMIT = 3
@@ -33,6 +35,8 @@ EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 REMOTE = "refs/remotes/origin/"
 GIT_KEY = "git"
 CRASH_KEY = "hook-crash"
+TIME_KEY = "out-of-time"
+SKIPPED = "同じ中身が uv run mad check に合格した記録があるので、終わる前の検査は省いた"
 CHUNKS = 4
 PIECE = re.compile(r"^(?=diff --git |新しいファイル )", re.MULTILINE)
 CUT = "\n(このファイルの差分が長いので、ここで切った)\n"
@@ -142,16 +146,8 @@ def chunks(diff: str) -> list[str] | None:
 
 def ask_reviewer(root: Path, prompt: str) -> tuple[str, str]:
     try:
-        proc = subprocess.run(
-            reviewer_command(),
-            cwd=root,
-            input=prompt,
-            env={**os.environ, REVIEWER_FLAG: "1"},
-            capture_output=True,
-            text=True,
-            timeout=REVIEWER_TIMEOUT_SECONDS,
-            check=False,
-        )
+        environment = {**os.environ, REVIEWER_FLAG: "1"}
+        proc = tools.guarded(reviewer_command(), root, environment, REVIEWER_TIMEOUT_SECONDS, None, prompt)
     except (OSError, subprocess.TimeoutExpired) as error:
         return FAILED, f"検証の係を起動できなかったか、時間の内に終わらなかった: {error}"
     try:
@@ -174,16 +170,17 @@ def review(root: Path, diff: str, results: tuple[Result, ...], extra: str) -> tu
     parts = chunks(diff)
     if parts is None:
         return FAILED, f"差分が長く({len(diff)} 文字)、検証の係に {CHUNKS} 回で渡しきれない"
-    findings = list[str]()
-    for number, part in enumerate(parts, start=1):
+
+    def ask(number: int, part: str) -> tuple[str, str]:
         split = f"(差分は {len(parts)} 個に分けてある。これは {number} 個目)\n\n" if len(parts) > 1 else ""
-        kind, text = ask_reviewer(
-            root, f"{guide}\n## 検査の結果\n\n{render(results)}\n{extra}\n## 差分\n\n{split}{part}\n"
-        )
+        return ask_reviewer(root, f"{guide}\n## 検査の結果\n\n{render(results)}\n{extra}\n## 差分\n\n{split}{part}\n")
+
+    with ThreadPoolExecutor(CHUNKS) as pool:
+        answers = list(pool.map(ask, range(1, len(parts) + 1), parts))
+    for kind, text in answers:
         if kind == FAILED:
             return FAILED, text
-        if kind == FOUND:
-            findings.append(text)
+    findings = [text for kind, text in answers if kind == FOUND]
     return (FOUND, "\n".join(findings)) if findings else (AGREED, "")
 
 
@@ -191,10 +188,12 @@ def indented(text: str) -> str:
     return "\n".join(f"    {line}" for line in text.splitlines())
 
 
-def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str) -> Problem | None:
+def examine(
+    root: Path, loaded: Config, before: str, changed: tuple[str, ...], diff: str, skipped: bool = False
+) -> Problem | None:
     selected = checks.selected(loaded, root=root)
     context = Context(root, loaded, changed, False, frozenset(selected), before_ref=before)
-    results = tuple(run(context) for run in selected.values())
+    results = () if skipped else tuple(run(context) for run in selected.values())
     failed = [result for result in results if not result.ok]
     if failed:
         key = "checks:" + ",".join(result.name for result in failed)
@@ -214,6 +213,15 @@ def examine(root: Path, loaded: Config, before: str, changed: tuple[str, ...], d
         f"直し方: 変更はそのままにして、もう一度終わる(検証の係を呼び直す)。同じ失敗が {LIMIT} 回を超えたら、人に知らせて終わる"
     )
     return Problem(REVIEWER_FAILED_KEY, f"NG {REVIEWER_FAILED_KEY}\n{indented(text)}\n{fix}")
+
+
+def out_of_time(before: str) -> Problem:
+    return Problem(
+        TIME_KEY,
+        f"NG {TIME_KEY}\n    検査と検証の係が {round(STOP_SECONDS)} 秒で終わらなかったので、途中で止めた。この変更はまだ確かめられていない\n"
+        f"直し方: uv run mad check --since {before} を、最後まで実行する(時間の上限は無い。長くかかるときは、裏で実行して終わりを待つ)。"
+        "合格したら、何も変えずにもう一度終わる(同じ中身なら、終わる前の検査は省き、検証の係だけを呼ぶ)",
+    )
 
 
 def note_unresolved(root: Path, problem: Problem, count: int) -> None:
@@ -252,12 +260,19 @@ def decide(root: Path) -> dict[str, str] | None:
     fingerprint = hashlib.sha256(diff.encode("utf-8")).hexdigest()
     if fingerprint in (state.passed, state.gave_up):
         return None
-    problem = examine(root, loaded, before, changed, diff)
+    skipped = passed.key(root, before) in passed.recorded(root)
+    try:
+        with tools.within(STOP_SECONDS):
+            problem = examine(root, loaded, before, changed, diff, skipped)
+    except tools.OutOfTimeError:
+        problem = out_of_time(before)
     if problem is None:
         after = gitio.diff_text(root, before)
         settled = after + untracked_text(root, gitio.changed_against(root, before), after)
         save_state(root, State(hashlib.sha256(settled.encode("utf-8")).hexdigest()))
-        return None
+        return {"systemMessage": SKIPPED} if skipped else None
+    if skipped:
+        problem = Problem(problem.key, f"{problem.reason}\n({SKIPPED})")
     return push_back(root, state, problem, fingerprint)
 
 
