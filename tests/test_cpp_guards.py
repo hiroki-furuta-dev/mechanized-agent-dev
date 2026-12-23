@@ -122,6 +122,45 @@ def test_macros_are_counted_and_loops_types_and_definitions_are_not(code: str, e
     assert guards.measure("tests/a.cpp", code) == Strength(asserts=expected[0], exact=expected[1])
 
 
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("bool t() { const bool ok = (f() == 3); return ok; }", (1, 1)),
+        ("return a == 1 && b == 2 && c <= d;", (3, 2)),
+        ("wrong += read(x) != y ? 1 : 0;", (1, 0)),
+        ("if (a != b) { log(); return 1; }", (1, 1)),
+        ("if (a == b)\n    return true;", (1, 1)),
+        ("if (a != b){ log(); return 1; }", (1, 1)),
+        ("if (a < b) throw 1;", (1, 0)),
+        ("if (a < b) { std::exit(1); }", (1, 0)),
+        ("if constexpr (a != b) { std::abort(); }", (1, 1)),
+        ("if (a == b) { if (c != d) { return 1; } }", (2, 2)),
+        ("if (word == kind) { x = 1; } else if (a != b) { return 1; }", (1, 1)),
+        ("for (int i = 0; i < n; ++i) { sum += f(i) == 2; }", (1, 1)),
+        ("notif (a != b) { return 1; }", (1, 0)),
+        ("bool ok = a >= b; bool no = a > b;", (2, 0)),
+        ("bool ok = a <\n    b;", (1, 0)),
+        ("CHECK(a == 1 && b == 2);", (2, 2)),
+        ("CHECK(f(a == b); int x = c == d;", (2, 2)),
+        ("CHECK(c); CHECK(f(a); int x = c == d;", (2, 1)),
+    ],
+)
+def test_comparisons_that_decide_a_test_are_counted_one_by_one(code: str, expected: tuple[int, int]) -> None:
+    assert guards.measure("tests/a.cpp", code) == Strength(asserts=expected[0], exact=expected[1])
+
+
+def test_a_comparison_held_in_a_variable_cannot_be_replaced_by_a_constant(native: lab.Repo) -> None:
+    native.write("native/tests/scale_test.cpp", scenarios.HELD_TEST)
+    native.must("git", "commit", "-q", "-a", "-m", "held")
+    assert strength(native, "native/tests/scale_test.cpp") == (True, 1, ())
+    native.write("native/tests/scale_test.cpp", scenarios.HELD_TEST.replace("twice(4) == 8", "true"))
+    assert strength(native, "native/tests/scale_test.cpp") == (
+        False,
+        1,
+        ("確認が減った: 1 → 0", "値を確かめる確認が減った: 1 → 0", guards.STRENGTH_FIX),
+    )
+
+
 def test_strength_ignores_comments_and_text_but_keeps_numbers() -> None:
     hidden = '// EXPECT_EQ(a, b);\n/* TEST(A, B) */\nconst char *s = "ASSERT_TRUE(x) DISABLED_y";\nint n = 1\'000;\n'
     assert guards.measure("tests/a.cpp", hidden) == Strength()

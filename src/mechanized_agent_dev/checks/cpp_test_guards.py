@@ -10,16 +10,15 @@ from mechanized_agent_dev.model import Context, Result
 STRENGTH_NAME = "cpp-test-strength"
 SETTINGS_NAME = "cpp-test-settings"
 CASE = re.compile(r"\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TEST_CASE|TEST_CASE_METHOD|SCENARIO|SUBCASE|SECTION)\s*\(")
-ASSERT = re.compile(
-    r"\b(?:(?:EXPECT|ASSERT)_[A-Z_]+|(?:CHECK|REQUIRE)(?:_[A-Z_]+)?|static_assert|assert)\s*\("
-    r"|\breturn\b[^;]*?(?:==|!=|<=|>=|<|>)"
+MACRO = re.compile(r"\b(?:(?:EXPECT|ASSERT)_[A-Z_]+|(?:CHECK|REQUIRE)(?:_[A-Z_]+)?|static_assert|assert)\s*\(")
+EXACT_MACRO = re.compile(
+    r"(?:EXPECT|ASSERT)_(?:EQ|STREQ|FLOAT_EQ|DOUBLE_EQ|NEAR|THROW)\s*\(|(?:CHECK|REQUIRE)_(?:EQ|THROWS|THROWS_AS)\s*\("
 )
-EXACT = re.compile(
-    r"\b(?:EXPECT|ASSERT)_(?:EQ|STREQ|FLOAT_EQ|DOUBLE_EQ|NEAR|THROW)\s*\("
-    r"|\b(?:CHECK|REQUIRE)_(?:EQ|THROWS|THROWS_AS)\s*\("
-    r"|\b(?:CHECK|REQUIRE|static_assert|assert)\s*\([^;]*?=="
-    r"|\breturn\b[^;]*?=="
-)
+COMPARISON = re.compile(r"\boperator\s*(?:<=>|[=!<>]=|[<>])|<=>|<<=?|>>=?|(?P<sign>==|!=|<=|>=|(?<=\s)[<>](?=\s))")
+HEAD = re.compile(r"\b(?P<word>for|while|if)\s*(?:constexpr\s*)?\(")
+LEAVES = re.compile(r"\b(?:return|throw|exit|_Exit|quick_exit|abort|terminate)\b")
+DIRECTIVE = re.compile(r"^[ \t]*#(?:\\\n|[^\n])*", re.MULTILINE)
+PAIRS = {"(": ")", "{": "}"}
 SKIP = re.compile(r"\bGTEST_SKIP\s*\(|\bDISABLED_\w+|\bSKIP\s*\(|\bdoctest\s*::\s*(?:skip|may_fail|should_fail)\b")
 REGISTERED = re.compile(
     r"\b(?:add_test|gtest_discover_tests|gtest_add_tests|catch_discover_tests|doctest_discover_tests)\s*\("
@@ -80,15 +79,57 @@ def code_only(source: str) -> str:
     return TOKEN.sub(blank, source)
 
 
+def closed(text: str, start: int) -> int:
+    opening, depth = text[start], 0
+    for index in range(start, len(text)):
+        if text[index] == opening:
+            depth += 1
+        elif text[index] == PAIRS[opening]:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return len(text)
+
+
+def body(text: str, start: int) -> str:
+    rest = text[start:]
+    inner = len(rest) - len(rest.lstrip())
+    if rest[inner : inner + 1] == "{":
+        return rest[: closed(rest, inner)]
+    return rest.partition(";")[0]
+
+
+def checks(source: str) -> tuple[int, int]:
+    text = DIRECTIVE.sub("", source)
+    passing, failing = list[range](), list[range]()
+    for head in HEAD.finditer(text):
+        end = closed(text, head.end() - 1)
+        leaves = head.group("word") == "if" and LEAVES.search(body(text, end)) is not None
+        (failing if leaves else passing).append(range(head.end(), end))
+    signs = [
+        (match.start(), match.group("sign"))
+        for match in COMPARISON.finditer(text)
+        if match.group("sign") and not any(match.start() in span for span in passing)
+    ]
+    exact = [
+        place for place, sign in signs if sign == "==" or (sign == "!=" and any(place in span for span in failing))
+    ]
+    asserts, exacts = len(signs), len(exact)
+    for macro in MACRO.finditer(text):
+        span = range(macro.end(), closed(text, macro.end() - 1))
+        asserts += not any(place in span for place, _sign in signs)
+        exacts += EXACT_MACRO.match(text, macro.start()) is not None and not any(place in span for place in exact)
+    return asserts, exacts
+
+
 def measure(path: str, source: str | None) -> Strength:
     if source is None:
         return Strength()
     if is_project_file(path):
         return Strength(registered=len(REGISTERED.findall(re.sub(r"#[^\n]*", "", source))))
     text = code_only(source)
-    return Strength(
-        len(CASE.findall(text)), len(ASSERT.findall(text)), len(SKIP.findall(text)), len(EXACT.findall(text))
-    )
+    asserts, exact = checks(text)
+    return Strength(len(CASE.findall(text)), asserts, len(SKIP.findall(text)), exact)
 
 
 def run_strength(context: Context) -> Result:

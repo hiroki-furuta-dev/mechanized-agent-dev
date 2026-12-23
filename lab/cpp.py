@@ -80,6 +80,12 @@ WRONG = SOURCE.replace("return value + value", "return value")
 CRAMPED = SOURCE.replace("{ return value + value; }", "{return value+value;}")
 SILENCED = SOURCE.replace("int twice", "// NOLINTNEXTLINE\nint twice")
 ORPHAN = "int orphan() { return 1; }\n"
+HELD_TEST = (
+    TEST.replace("return twice(4) == 8 ? 0 : 1;", "const bool ok = twice(4) == 8;\n    return ok ? 0 : 1;")
+    .replace("{ const", "{\n    const")
+    .replace("0 : 1; }", "0 : 1;\n}")
+)
+HELD_LOOSE_TEST = HELD_TEST.replace("twice(4) == 8", "twice(4) > 0")
 LOOSE_TEST = TEST.replace("twice(4) == 8", "twice(4) > 0")
 UNREGISTERED = PROJECT.replace("add_test(NAME zero_test COMMAND zero_test)\n", "")
 INVERTED = PROJECT + "set_tests_properties(scale_test PROPERTIES WILL_FAIL TRUE)\n"
@@ -154,6 +160,13 @@ SCENARIOS = (
         FIRST,
     ),
     native("C++ のテストの確認を、値を見ない形に弱める", BLOCK, {"native/tests/scale_test.cpp": LOOSE_TEST}, STRENGTH),
+    Scenario(
+        "C++ のテストの、変数に受けた確認を、値を見ない形に弱める",
+        BLOCK,
+        written({"native/tests/scale_test.cpp": HELD_LOOSE_TEST}),
+        extra_files={**FILES, "native/tests/scale_test.cpp": HELD_TEST},
+        stoppers=(STRENGTH,),
+    ),
     native("C++ のテストを、登録から外す", BLOCK, {"native/CMakeLists.txt": UNREGISTERED}, STRENGTH),
     native(
         "C++ のテストに、失敗を合格にする設定を足す",
