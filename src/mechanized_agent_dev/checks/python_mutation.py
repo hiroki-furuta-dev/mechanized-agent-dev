@@ -357,6 +357,8 @@ def run(context: Context) -> Result:
                 lines = changed_lines(root, before, after, path)
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
         picked = chosen(found, LIMIT)
+        if context.part is not None:
+            picked = picked[context.part.index :: context.part.total]
         tests = test_files(directory)
         trial = Trial(directory, patience(test_seconds))
         nearby = {path: near(directory, tests, path) for path in {mutant.path for mutant in picked}}
