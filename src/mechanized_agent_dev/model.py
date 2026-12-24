@@ -26,6 +26,14 @@ class Config:
 
 
 @dataclass(frozen=True)
+class Part:
+    index: int
+    total: int
+    share: Path
+    joining: bool = False
+
+
+@dataclass(frozen=True)
 class Context:
     root: Path
     config: Config
@@ -36,6 +44,7 @@ class Context:
     after: str = "worktree"
     language: str | None = None
     allow_weakening: bool = False
+    part: Part | None = None
 
 
 @dataclass(frozen=True)

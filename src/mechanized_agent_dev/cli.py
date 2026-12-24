@@ -20,6 +20,7 @@ from mechanized_agent_dev import (
     init,
     kit,
     lessons,
+    parts,
     passed,
     remote,
     scope,
@@ -27,7 +28,7 @@ from mechanized_agent_dev import (
     tools,
 )
 from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
-from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
@@ -39,6 +40,10 @@ ENTRY = "import sys; from mechanized_agent_dev import cli; sys.exit(cli.main())"
 PYTHON = "python"
 CPP = "cpp"
 CSHARP = "csharp"
+PART_USE = (
+    "--part は --base と、--share か --join のどちらかと一緒に使う。番は 0 から数え、数より小さくする(多くて 20 個)。"
+    "直し方: 例: uv run mad check --base main --part 0/3 --share <場所>。全部を1度に流すなら、3つとも付けない"
+)
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
@@ -68,6 +73,20 @@ def parser() -> argparse.ArgumentParser:
         "--since",
         metavar="REF",
         help="差分を、REF から作業ツリーまで読む(終わる前の hook と同じ範囲。hook が時間切れで差し戻したときに使う)",
+    )
+    check.add_argument(
+        "--part",
+        metavar="I/N",
+        help="検査を N 個に分けたうちの I 番(0 から数える)だけを流す。CI で並べて流すときに使う。--base と、--share か --join が要る",
+    )
+    place = check.add_mutually_exclusive_group()
+    place.add_argument(
+        "--share", metavar="DIR", help="1段目: コードを変えて確かめる検査のほかを流し、流したテストの記録を DIR に書く"
+    )
+    place.add_argument(
+        "--join",
+        metavar="DIR",
+        help="2段目: DIR に集めた記録が全部のテストを1回ずつ含むことを確かめ、コードを変えて確かめる検査を流す",
     )
     check.add_argument("--json", action="store_true", help="結果を JSON で出す")
     check.add_argument(
@@ -149,6 +168,9 @@ class Options:
     staged: bool
     base: str | None
     since: str | None
+    part: str | None
+    share: str | None
+    join: str | None
     as_json: bool
     fast: bool
     event: str
@@ -166,6 +188,9 @@ def options(argv: Sequence[str] | None) -> Options:
     command: object = space.get("command")
     base: object = space.get("base")
     since: object = space.get("since")
+    part: object = space.get("part")
+    share: object = space.get("share")
+    join: object = space.get("join")
     kind: object = space.get("kind")
     what: object = space.get("what")
     name: object = space.get("name")
@@ -177,6 +202,9 @@ def options(argv: Sequence[str] | None) -> Options:
         staged=space.get("staged") is True,
         base=base if isinstance(base, str) else None,
         since=since if isinstance(since, str) else None,
+        part=part if isinstance(part, str) else None,
+        share=share if isinstance(share, str) else None,
+        join=join if isinstance(join, str) else None,
         as_json=space.get("json") is True,
         fast=space.get("fast") is True,
         event=str(space.get("event")),
@@ -313,7 +341,7 @@ def run_checks(
     results = tuple(result for result, _seconds in measured)
     if spent is not None:
         spent.extend((result.name, seconds) for result, seconds in measured)
-    if sum(result.count for result in results) == 0:
+    if context.part is None and sum(result.count for result in results) == 0:
         return False, results, (EMPTY,)
     return all(result.ok for result in results), results, ()
 
@@ -335,6 +363,20 @@ def needs_utf8(system: str, utf8_mode: int) -> bool:
 def in_utf8(arguments: Sequence[str]) -> int:
     command = [sys.executable, "-P", "-X", "utf8", "-c", ENTRY, *arguments]
     return subprocess.run(command, env={**os.environ, UTF8_VARIABLE: "1"}, check=False).returncode
+
+
+def part_of(args: Options) -> Part | None:
+    place = args.share or args.join
+    if args.part is None and place is None:
+        return None
+    found = (
+        None
+        if args.part is None or place is None
+        else parts.parse(args.part, Path(place).resolve(), args.join is not None)
+    )
+    if found is None or not args.base or args.fast:
+        raise ConfigError(PART_USE)
+    return found
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -381,6 +423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "list":
             print("\n".join(selected))
             return 0
+        part = part_of(args)
         before_ref, after = "HEAD", "worktree"
         if args.staged:
             if gitio.has_unstaged(root):
@@ -408,10 +451,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         check_names=frozenset(selected),
         before_ref=before_ref,
         after=after,
+        part=part,
     )
+    flowing = selected if part is None else checks.parted(selected, part)
     spent = list[tuple[str, float]]()
     try:
-        ok, results, notes = run_checks(context, selected, spent)
+        ok, results, notes = run_checks(context, flowing, spent)
         notes = (*notes, *tools.gaps())
     except gitio.GitError as error:
         print(error, file=sys.stderr)

@@ -1,7 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from mechanized_agent_dev import cpp, csharp, kit, project, scope
+from mechanized_agent_dev import cpp, csharp, kit, parts, project, scope
 from mechanized_agent_dev.checks import (
     agent_settings,
     cpp_build,
@@ -23,13 +23,14 @@ from mechanized_agent_dev.checks import (
     python_lint,
     python_mutation,
     python_test_first,
+    python_test_parts,
     python_test_settings,
     python_test_strength,
     python_tests,
     python_types,
     remote_results,
 )
-from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Result
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result
 
 PYTHON = kit.Kit(
     "python",
@@ -151,3 +152,15 @@ def selected(config: Config, fast: bool = False, root: Path | None = None) -> di
         names = fast_names()
         return {name: run for name, run in chosen.items() if name in names}
     return chosen if root is None else with_project(chosen, root)
+
+
+def parted(chosen: dict[str, Check], part: Part) -> dict[str, Check]:
+    late = {slot.name for found in KITS.values() for slot in found.slots if slot.kind == "mutation"}
+    if part.joining:
+        joined = {parts.NAME: python_test_parts.join} if python_tests.NAME in chosen else {}
+        wanted = late if part.index == 0 else {python_mutation.NAME}
+        return {**joined, **{name: run for name, run in chosen.items() if name in wanted}}
+    divided = {python_tests.NAME: python_test_parts.run} if python_tests.NAME in chosen else {}
+    if part.index == 0:
+        return {name: divided.get(name, run) for name, run in chosen.items() if name not in late}
+    return divided
