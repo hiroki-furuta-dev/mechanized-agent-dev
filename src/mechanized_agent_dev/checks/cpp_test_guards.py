@@ -99,25 +99,32 @@ def body(text: str, start: int) -> str:
     return rest.partition(";")[0]
 
 
-def checks(source: str) -> tuple[int, int]:
-    text = DIRECTIVE.sub("", source)
+def comparisons(
+    text: str, comparison: re.Pattern[str], heading: re.Pattern[str], leaving: re.Pattern[str]
+) -> tuple[list[int], list[int]]:
     passing, failing = list[range](), list[range]()
-    for head in HEAD.finditer(text):
+    for head in heading.finditer(text):
         end = closed(text, head.end() - 1)
-        leaves = head.group("word") == "if" and LEAVES.search(body(text, end)) is not None
+        leaves = head.group("word") == "if" and leaving.search(body(text, end)) is not None
         (failing if leaves else passing).append(range(head.end(), end))
     signs = [
         (match.start(), match.group("sign"))
-        for match in COMPARISON.finditer(text)
+        for match in comparison.finditer(text)
         if match.group("sign") and not any(match.start() in span for span in passing)
     ]
     exact = [
         place for place, sign in signs if sign == "==" or (sign == "!=" and any(place in span for span in failing))
     ]
-    asserts, exacts = len(signs), len(exact)
+    return [place for place, _sign in signs], exact
+
+
+def checks(source: str) -> tuple[int, int]:
+    text = DIRECTIVE.sub("", source)
+    places, exact = comparisons(text, COMPARISON, HEAD, LEAVES)
+    asserts, exacts = len(places), len(exact)
     for macro in MACRO.finditer(text):
         span = range(macro.end(), closed(text, macro.end() - 1))
-        asserts += not any(place in span for place, _sign in signs)
+        asserts += not any(place in span for place in places)
         exacts += EXACT_MACRO.match(text, macro.start()) is not None and not any(place in span for place in exact)
     return asserts, exacts
 

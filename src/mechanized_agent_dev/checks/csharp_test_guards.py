@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from mechanized_agent_dev import csharp, gitio
+from mechanized_agent_dev.checks.cpp_test_guards import DIRECTIVE, closed, comparisons
 from mechanized_agent_dev.checks.csharp_comments import code_only
 from mechanized_agent_dev.checks.python_test_strength import after_source
 from mechanized_agent_dev.model import Context, Result
@@ -14,12 +15,19 @@ CASE = re.compile(
     r"(?:Fact|Theory|InlineData|Test|TestCase|TestMethod|DataTestMethod|DataRow)(?:Attribute)?\s*[\](,]"
 )
 ASSERT = re.compile(r"\b(?:Assert|CollectionAssert|StringAssert)\s*\.\s*\w+\s*[(<]|\.\s*Should\w*\s*[(<]")
-EXACT = re.compile(
+EXACT_CALL = re.compile(
     r"\bAssert\s*\.\s*(?:Equal|StrictEqual|Same|Equivalent|AreEqual|AreSame|Collection|InRange|Throws\w*)\s*[(<]"
     r"|\b(?:CollectionAssert|StringAssert)\s*\.\s*(?:AreEqual|AreEquivalent|Contains|StartsWith|EndsWith)\s*\("
     r"|\bIs\s*\.\s*EqualTo\s*\(|\.\s*Should\s*\(\s*\)\s*\.\s*(?:Be|Equal|BeEquivalentTo|Throw\w*)\s*[(<]"
-    r"|\.\s*ShouldBe\s*\(|\bAssert\s*\.\s*(?:True|IsTrue|That)\s*\([^;]*?=="
+    r"|\.\s*ShouldBe\s*\("
 )
+EXACT = re.compile(EXACT_CALL.pattern + r"|\bAssert\s*\.\s*(?:True|IsTrue|That)\s*\([^;]*?==")
+HELD = re.compile(r"\bAssert\s*\.\s*(?:(?:True|False|IsTrue|IsFalse)\s*\(\s*!?\w+\s*[,)]|That\s*\(\s*!?\w+\s*\))")
+COMPARISON = re.compile(
+    r"\boperator\s*(?:[=!<>]=|[<>])|<<=?|>>>?=?|(?P<sign>==|!=|<=|>=|(?<=\s)[<>](?=\s)|\bis\b(?:\s+not\b)?)"
+)
+HEAD = re.compile(r"\b(?P<word>foreach|for|while|if)\s*\(")
+LEAVES = re.compile(r"\b(?:return|throw|Fail|Exit|FailFast)\b")
 SKIP = re.compile(
     r"\bSkip\s*=|(?<=[\[,])\s*(?:\w+\s*\.\s*)*(?:Ignore|Explicit)(?:Attribute)?\s*[\](,]"
     r"|\bAssert\s*\.\s*(?:Ignore|Inconclusive|Skip\w*|Pass)\s*\("
@@ -55,6 +63,8 @@ class Strength:
     skips: int = 0
     exact: int = 0
     registered: int = 0
+    compared: int = 0
+    matched: int = 0
 
     def plus(self, other: "Strength") -> "Strength":
         return Strength(
@@ -63,6 +73,8 @@ class Strength:
             self.skips + other.skips,
             self.exact + other.exact,
             self.registered + other.registered,
+            self.compared + other.compared,
+            self.matched + other.matched,
         )
 
 
@@ -86,14 +98,39 @@ def is_test_file(path: str) -> bool:
     return any(is_test_part(part) for part in (*parts.parts[:-1], parts.stem))
 
 
+def spans(text: str, calls: re.Pattern[str]) -> list[range]:
+    opened = [(match.start(), text.find("(", match.end() - len("("))) for match in calls.finditer(text)]
+    return [range(start, closed(text, place) if place > start else len(text)) for start, place in opened]
+
+
+def alone(calls: list[range], places: list[int]) -> int:
+    holding = [min((call for call in calls if place in call), key=len, default=None) for place in places]
+    return sum(call not in holding for call in calls)
+
+
+def checks(source: str) -> tuple[int, int]:
+    text = DIRECTIVE.sub("", source)
+    places, exact = comparisons(text, COMPARISON, HEAD, LEAVES)
+    return (
+        len(places) + alone(spans(text, ASSERT), places) - len(HELD.findall(text)),
+        len(exact) + alone(spans(text, EXACT_CALL), exact),
+    )
+
+
 def measure(path: str, source: str | None) -> Strength:
     if source is None:
         return Strength()
     if is_project_file(path):
         return Strength(registered=len(REGISTERED.findall(MARKUP_COMMENT.sub("", source))))
     text = code_only(source)
+    compared, matched = checks(text)
     return Strength(
-        len(CASE.findall(text)), len(ASSERT.findall(text)), len(SKIP.findall(text)), len(EXACT.findall(text))
+        len(CASE.findall(text)),
+        len(ASSERT.findall(text)),
+        len(SKIP.findall(text)),
+        len(EXACT.findall(text)),
+        compared=compared,
+        matched=matched,
     )
 
 
@@ -114,6 +151,14 @@ def run_strength(context: Context) -> Result:
             (after.asserts < before.asserts, f"確認が減った: {before.asserts} → {after.asserts}"),
             (after.skips > before.skips, f"無効にしたテスト・skip が増えた: {before.skips} → {after.skips}"),
             (after.exact < before.exact, f"値を確かめる確認が減った: {before.exact} → {after.exact}"),
+            (
+                after.compared < before.compared and after.asserts >= before.asserts,
+                f"比較も含めた確認が減った: {before.compared} → {after.compared}",
+            ),
+            (
+                after.matched < before.matched and after.exact >= before.exact,
+                f"比較も含めた、値を確かめる確認が減った: {before.matched} → {after.matched}",
+            ),
         )
         if weaker
     )
