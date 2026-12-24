@@ -104,21 +104,102 @@ def test_project_files_and_setting_files_are_told_apart(path: str, project: bool
 
 
 def test_strength_counts_cases_asserts_skips_and_exact_checks() -> None:
-    assert guards.measure(TEST_FILE, XUNIT) == Strength(cases=5, asserts=3, skips=0, exact=1)
-    assert guards.measure(TEST_FILE, NUNIT) == Strength(cases=2, asserts=5, skips=3, exact=4)
-    assert guards.measure(TEST_FILE, scenarios.TEST) == Strength(cases=2, asserts=2, exact=2)
-    assert guards.measure(TEST_FILE, scenarios.LOOSE_TEST) == Strength(cases=2, asserts=2, exact=1)
-    assert guards.measure(TEST_FILE, scenarios.SKIPPED_TEST) == Strength(cases=2, asserts=2, skips=1, exact=2)
+    assert guards.measure(TEST_FILE, XUNIT) == Strength(cases=5, asserts=3, exact=1, compared=3, matched=1)
+    assert guards.measure(TEST_FILE, NUNIT) == Strength(cases=2, asserts=5, skips=3, exact=4, compared=5, matched=4)
+    assert guards.measure(TEST_FILE, scenarios.TEST) == Strength(cases=2, asserts=2, exact=2, compared=2, matched=2)
+    assert guards.measure(TEST_FILE, scenarios.LOOSE_TEST) == Strength(
+        cases=2, asserts=2, exact=1, compared=2, matched=1
+    )
+    assert guards.measure(TEST_FILE, scenarios.SKIPPED_TEST) == Strength(
+        cases=2, asserts=2, skips=1, exact=2, compared=2, matched=2
+    )
     assert guards.measure(TEST_FILE, None) == Strength()
     hidden = 'var a = "[Fact] Assert.Equal(1, 1); Skip = 1";\n// [Fact]\n/* Assert.True(x == 1); */\n'
     assert guards.measure(TEST_FILE, hidden) == Strength()
     assert guards.measure(TEST_FILE, "Assert.True(a == 1);\nAssert.True(b);\nc = d == e;\n") == Strength(
-        asserts=2, exact=1
+        asserts=2, exact=1, compared=2, matched=2
     )
     assert guards.measure(TEST_FILE, "var items = new[] { Factory(), Test.Value };\nint[] a = [Test];\n") == Strength(
         cases=1
     )
-    assert Strength(1, 2, 3, 4, 5).plus(Strength(10, 20, 30, 40, 50)) == Strength(11, 22, 33, 44, 55)
+    assert Strength(1, 2, 3, 4, 5, 6, 7).plus(Strength(10, 20, 30, 40, 50, 60, 70)) == Strength(
+        11, 22, 33, 44, 55, 66, 77
+    )
+
+
+@pytest.mark.parametrize(
+    ("code", "compared", "matched"),
+    [
+        ("var ok = F() == 3; Assert.True(ok);", 1, 1),
+        ("var ok = true; Assert.True(ok);", 0, 0),
+        ('Assert.True(true); Assert.False( !ok , ""); Assert.IsTrue(no);', 0, 0),
+        ("Assert.True(F(ok)); Assert.False(this.ok); Assert.NotNull(ok);", 3, 0),
+        ("Assert.True(F() == 3 && G() == 4);", 2, 2),
+        ("Assert.True(F() == 3);", 1, 1),
+        ("Assert.Equal(3, F());", 1, 1),
+        ("Assert.Throws<InvalidDataException>(() => F(a >= b)); x = c > d;", 2, 1),
+        ("Assert.Throws<InvalidDataException>(() => F());", 1, 1),
+        ("Assert.All(x, f => Assert.Equal(1, f));", 2, 1),
+        ("Assert.All(x, f => Assert.True(f == 1));", 2, 1),
+        ("Assert.Equal(1, x.Count(f => f == 2));", 1, 1),
+        ("value.Should().Be(1); Assert.That(x, Is.EqualTo(8)); Assert.That(ok);", 2, 2),
+        ("var ok = x is 3; var no = x is not null;", 2, 0),
+        ("if (row[0] is not 3) { throw new E(); }", 1, 0),
+        ("if (a != b) { Assert.Fail(m); }", 2, 1),
+        ("if (a != b) { Environment.Exit(1); }", 1, 1),
+        ("if (a != b) { x = 1; } while (a != b) { } for (var i = 0; i < n; i++) { }", 0, 0),
+        ("foreach (var x in y.Where(z => z == 1)) { F(x); }", 0, 0),
+        ("Func<List<int>, bool> f = x => true; a <<= 1; b >>>= 2; c = d >> 1;", 0, 0),
+        ("public static bool operator ==(X a, X b) => true;\n#if A == 1\n#endif\n", 0, 0),
+        ("this.list = island;", 0, 0),
+        ("Assert.Equal<", 1, 1),
+        ("Assert.Equal< x == y", 1, 1),
+    ],
+)
+def test_comparisons_and_the_calls_without_one_are_counted(code: str, compared: int, matched: int) -> None:
+    found = guards.measure(TEST_FILE, code)
+    assert (found.compared, found.matched) == (compared, matched)
+
+
+HELD = (
+    "    public void TwiceDoubles()\n    {\n        var ok = Scaler.Twice(4) == 8;\n        Assert.True(ok);\n    }\n"
+)
+SHORT = "    public void TwiceDoubles() => Assert.Equal(8, Scaler.Twice(4));\n"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "compared", "expected"),
+    [
+        (
+            HELD,
+            HELD.replace("Scaler.Twice(4) == 8", "true"),
+            (2, 1),
+            ("比較も含めた確認が減った: 2 → 1", "比較も含めた、値を確かめる確認が減った: 2 → 1"),
+        ),
+        (HELD, HELD.replace("== 8", "> 0"), (2, 2), ("比較も含めた、値を確かめる確認が減った: 2 → 1",)),
+        (
+            SHORT,
+            HELD.replace("Assert.True(ok);", "var no = Scaler.Twice(1) == 2;"),
+            (2, 3),
+            ("確認が減った: 2 → 1", "値を確かめる確認が減った: 2 → 1"),
+        ),
+        (HELD, HELD.replace("== 8", "== 9"), (2, 2), ()),
+        (HELD, SHORT, (2, 2), ()),
+        (SHORT.replace("Equal(8, Scaler.Twice(4))", "True(Scaler.Twice(4) == 8)"), SHORT, (2, 2), ()),
+    ],
+)
+def test_a_held_comparison_is_kept_and_an_equal_rewrite_passes(
+    before: str, after: str, compared: tuple[int, int], expected: tuple[str, ...], sharp: lab.Repo
+) -> None:
+    assert SHORT in scenarios.TEST
+    old, new = (scenarios.TEST.replace(SHORT, text) for text in (before, after))
+    assert (guards.measure(TEST_FILE, old).compared, guards.measure(TEST_FILE, new).compared) == compared
+    sharp.write(TEST_FILE, old)
+    sharp.must("git", "add", "-A")
+    sharp.must("git", "commit", "-q", "--allow-empty", "-m", "before")
+    sharp.write(TEST_FILE, new)
+    messages = (*expected, guards.STRENGTH_FIX) if expected else ()
+    assert strength(sharp, TEST_FILE) == (not expected, 1, messages)
 
 
 def test_registered_test_projects_are_counted_in_solutions_and_projects() -> None:
