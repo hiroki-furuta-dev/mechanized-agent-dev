@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from mechanized_agent_dev import gitio, project, tools
+from mechanized_agent_dev.checks.mutation_tally import LATE, tally
 from mechanized_agent_dev.checks.python_test_strength import is_test_file
 from mechanized_agent_dev.checks.python_tests import DURATION
 from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
@@ -357,6 +358,7 @@ def run(context: Context) -> Result:
                 lines = changed_lines(root, before, after, path)
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
         picked = chosen(found, LIMIT)
+        kept = len(picked)
         if context.part is not None:
             picked = picked[context.part.index :: context.part.total]
         tests = test_files(directory)
@@ -375,7 +377,8 @@ def run(context: Context) -> Result:
         tried, alive = survivors(cheapest_first(picked, nearby, test_spent), limit, verdict, clock)
     if alive is None:
         return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
+    notes = tally(len(found), kept, len(picked), ((LATE, len(picked) - tried),), context.part)
     if not alive:
-        return Result(NAME, True, tried)
+        return Result(NAME, True, tried, notes)
     messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)
-    return Result(NAME, False, tried, (*messages, FIX))
+    return Result(NAME, False, tried, (*messages, *notes, FIX))

@@ -2,7 +2,7 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
@@ -10,9 +10,9 @@ import pytest
 from lab import manual, mutation
 from lab import repo as lab
 from mechanized_agent_dev import gitio, tools
-from mechanized_agent_dev.checks import python_mutation, python_tests
+from mechanized_agent_dev.checks import mutation_tally, python_mutation, python_tests
 from mechanized_agent_dev.checks.python_mutation import Mutant, Trial
-from mechanized_agent_dev.model import Config, Context, Result
+from mechanized_agent_dev.model import Config, Context, Part, Result
 
 EVERY_KIND = """\
 LIMIT = 3
@@ -521,6 +521,47 @@ def test_near_tests_are_skipped_when_they_are_the_whole_suite(tmp_path: Path) ->
     tests = ["tests/test_calc.py", "tests/test_other.py"]
     assert python_mutation.near(tmp_path, tests, "calc.py") == ("tests/test_calc.py",)
     assert python_mutation.near(tmp_path, tests, "unknown.py") == ()
+
+
+def test_places_left_out_by_the_limit_and_by_time_are_said_with_the_reason(
+    bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = lab.MODULE + "".join(f"\n\ndef more_{index}() -> int:\n    return {index}\n" for index in range(12))
+    bare.write("calc.py", source)
+    alive = list[Mutant]()
+
+    def survivors(
+        picked: list[Mutant], _limit: float, _verdict: Callable[[Mutant], str], _clock: Callable[[], float]
+    ) -> tuple[int, list[Mutant] | None]:
+        return len(picked) - 1, list(alive)
+
+    monkeypatch.setattr(python_mutation, "survivors", survivors)
+    whole = context(bare, "calc.py")
+    note = "変え方の候補 24 件: 試した 9、試していない 15(1回に試す数の上限を超えた 14、時間切れ 1)"
+    assert python_mutation.run(whole) == Result("mutation", True, 9, (note,))
+    share = replace(whole, part=Part(1, 3, bare.path / "share", joining=True))
+    assert python_mutation.run(share) == Result(
+        "mutation",
+        True,
+        2,
+        (
+            "変え方の候補は全体で 24 件。この分(1/3)に割り当てた 3 件: 試した 2、試していない 1(時間切れ 1)"
+            "。1回に試す数の上限を超えた 14 件は、どの分でも試していない",
+        ),
+    )
+    alive.append(Mutant("calc.py", 1, "x", ""))
+    assert python_mutation.run(whole).messages[1:] == (note, python_mutation.FIX)
+
+
+def test_one_reason_alone_is_enough_to_say_the_counts() -> None:
+    late, over = (mutation_tally.LATE, 1), mutation_tally.OVER
+    assert mutation_tally.tally(3, 3, 3, (late,), None) == ("変え方の候補 3 件: 試した 2、試していない 1(時間切れ 1)",)
+    assert mutation_tally.tally(5, 3, 3, (), None) == (f"変え方の候補 5 件: 試した 3、試していない 2({over} 2)",)
+
+
+def test_nothing_is_said_when_every_place_was_tried_or_there_was_none() -> None:
+    assert mutation_tally.tally(3, 3, 3, ((mutation_tally.LATE, 0),), None) == ()
+    assert mutation_tally.tally(0, 0, 0, ((mutation_tally.LATE, 0),), Part(0, 3, Path())) == ()
 
 
 def test_a_weak_test_is_reported_with_the_place_and_the_fix(bare: lab.Repo) -> None:

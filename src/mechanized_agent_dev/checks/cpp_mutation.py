@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 from mechanized_agent_dev import cpp, gitio, scope, tools
 from mechanized_agent_dev.checks.cpp_comments import TOKEN
 from mechanized_agent_dev.checks.cpp_test_guards import is_test_file
+from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, tally
 from mechanized_agent_dev.checks.python_mutation import Mutant, changed_lines, chosen, scratch
 from mechanized_agent_dev.model import Context, Result
 
@@ -35,7 +36,7 @@ FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
     f"この検査は、変更した行の演算子と数を、多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(ctest)を実行する。"
-    "変えるとビルドできなくなる場所は数えない"
+    "変えるとビルドできなくなる場所は、試した数に入れない"
 )
 
 
@@ -150,7 +151,7 @@ def run(context: Context) -> Result:
         return Result(NAME, True, 0)
     before = context.before_ref if gitio.has_ref(root, context.before_ref) else tools.EMPTY_TREE
     after = "HEAD" if context.after == "head" else None
-    tried, alive = 0, list[Mutant]()
+    tried, judged, alive = 0, 0, list[Mutant]()
     with scratch(root, after) as directory:
         if directory is None:
             return Result(NAME, True, 0)
@@ -162,14 +163,18 @@ def run(context: Context) -> Result:
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
         picked = chosen(found, LIMIT)
         for home in cpp.projects(context):
-            if not any(inside(mutant.path, home) for mutant in picked) or not cpp.build(context, home).ok:
+            mine = sum(inside(mutant.path, home) for mutant in picked)
+            if not mine or not cpp.build(context, home).ok:
                 continue
             seen = survivors(directory, home, picked)
             if seen is None:
                 return Result(NAME, False, tried, (unsound("ctest"),))
+            judged += mine
             tried += seen[0]
             alive.extend(seen[1])
+    reasons = ((REFUSED, judged - tried), (UNBUILDABLE, len(picked) - judged))
+    notes = tally(len(found), len(picked), len(picked), reasons, None)
     if not alive:
-        return Result(NAME, True, tried)
+        return Result(NAME, True, tried, notes)
     messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)
-    return Result(NAME, False, tried, (*messages, FIX))
+    return Result(NAME, False, tried, (*messages, *notes, FIX))

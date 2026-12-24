@@ -252,7 +252,10 @@ def test_places_that_live_fail_and_places_that_do_not_build_are_not_counted(
 ) -> None:
     files = {SOURCE: scenarios.BOUNDED_SOURCE}
     asked = faked(monkeypatch, {"> を <= に変えた": UNBUILT})
-    assert judged(sharp, files) == Result("csharp-mutation", True, 2) and asked == [SOLUTION]
+    assert judged(sharp, files) == Result(
+        "csharp-mutation", True, 2, ("変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)",)
+    )
+    assert asked == [SOLUTION]
     faked(monkeypatch, {"100 を 101 に変えた": ALIVE})
     message = f"コードを変えてもテストが落ちない: {SOURCE}:7 100 を 101 に変えた"
     expected = Result("csharp-mutation", False, 3, (message, message, mutation.FIX))
@@ -285,8 +288,9 @@ def test_a_copy_whose_tests_do_not_pass_fails_and_says_why(sharp: lab.Repo, monk
 def test_changes_that_cannot_be_examined_pass_with_zero(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     nothing = Result("csharp-mutation", True, 0)
     files = {SOURCE: scenarios.BOUNDED_SOURCE}
+    unbuildable = "変え方の候補 3 件: 試した 0、試していない 3(変える前のコードをビルドできない 3)"
     asked = faked(monkeypatch, {}, strict=False)
-    assert judged(sharp, files) == nothing
+    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (unbuildable,))
     faked(monkeypatch, {})
     assert judged(sharp, {TEST: scenarios.BOUNDED_TEST}) == nothing
     assert judged(sharp, {SOURCE: scenarios.NAMED_SOURCE}) == nothing
@@ -311,11 +315,23 @@ def test_changes_that_cannot_be_examined_pass_with_zero(sharp: lab.Repo, monkeyp
         assert judged(sharp, files) == nothing
     for path in (SOLUTION, "core/Scale/Scale.csproj", "core/Scale.Tests/Scale.Tests.csproj"):
         (sharp.path / path).unlink()
-    assert judged(sharp, files) == nothing and asked == []
+    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (unbuildable,)) and asked == []
 
 
 def test_a_place_the_compiler_refuses_is_not_counted_by_the_real_tool(sharp: lab.Repo) -> None:
-    assert judged(sharp, {SOURCE: NAMING, TEST: NAMING_TEST}) == Result("csharp-mutation", True, 3)
+    assert judged(sharp, {SOURCE: NAMING, TEST: NAMING_TEST}) == Result(
+        "csharp-mutation", True, 3, ("変え方の候補 4 件: 試した 3、試していない 1(変えるとビルドできない 1)",)
+    )
+
+
+def test_places_over_the_limit_are_counted(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    more = "".join(f"\n    public static int More{index}() => {index};\n" for index in range(12))
+    faked(monkeypatch, {"0 を 1 に変えた": ALIVE})
+    found = judged(sharp, {SOURCE: scenarios.SOURCE.replace(scenarios.BODY, scenarios.BODY + more)})
+    assert (found.ok, found.count) == (False, 10) and found.messages[1:] == (
+        "変え方の候補 12 件: 試した 10、試していない 2(1回に試す数の上限を超えた 2)",
+        mutation.FIX,
+    )
 
 
 def test_the_csharp_kit_has_every_kind_of_check() -> None:

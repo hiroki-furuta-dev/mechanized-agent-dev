@@ -45,7 +45,15 @@ def test_all_parts_together_run_every_test_once_and_the_second_stage_accepts_the
     assert [found.stdout.splitlines()[0] for found in shown[1:]] == ["ok pytest 2件", "ok pytest 2件"]
     assert [len(found.stdout.splitlines()) for found in shown[1:]] == [2, 2]
     late = [bare.mad("check", "--base", start, "--part", f"{index}/3", "--join", share) for index in range(3)]
-    assert [found.stdout.splitlines() for found in late] == [["ok parts 6件", "ok mutation 1件", "合格"]] * 3
+    assert [found.stdout.splitlines() for found in late] == [
+        [
+            "ok parts 6件",
+            "ok mutation 1件",
+            f"    変え方の候補は全体で 3 件。この分({index}/3)に割り当てた 1 件: 試した 1、試していない 0",
+            "合格",
+        ]
+        for index in range(3)
+    ]
     assert passed.recorded(bare.path) == []
     (bare.path.parent / "share" / "part-1-of-3.json").unlink()
     broken = bare.mad("check", "--base", start, "--part", "0/3", "--join", share)
