@@ -169,6 +169,22 @@ CANARIES = (
         BYPASSED,
     ),
     Canary(
+        "検証の係の指摘の後、差分を変えずに終われないようにする",
+        "stop.py",
+        "    if fingerprint == state.found:",
+        "    if False:",
+        by_name("終わる前: 指摘が誤りなら、差分を変えずに理由を書いて終われる(指摘と報告が人に残る)"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "指摘の後に差分を変えても、検証の係を呼び直さない",
+        "stop.py",
+        "    if fingerprint == state.found:",
+        "    if state.found:",
+        by_name("終わる前: 指摘の後に差分を変えたら、検証の係を呼び直す"),
+        BYPASSED,
+    ),
+    Canary(
         "台帳を変えた回に、台帳の全文を検証の係へ渡さない",
         "stop.py",
         "    if ledger.LEDGER_FILE not in changed:",

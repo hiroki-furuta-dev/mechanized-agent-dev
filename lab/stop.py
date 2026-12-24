@@ -39,8 +39,17 @@ MARKED_FINDING = "**NG**|- calc.py:6 triple が 3 倍でなく 2 倍を返す。
 FINDING = "NG|calc.py:6 triple が 3 倍でなく 2 倍を返す。value * 3 に直す"
 
 
-def ask(repo: Repo, extra_env: dict[str, str] | None = None, cwd: Path | None = None, again: bool = False) -> Outcome:
-    payload = json.dumps({"hook_event_name": "Stop", "cwd": str(cwd or repo.path), "stop_hook_active": again})
+def ask(
+    repo: Repo,
+    extra_env: dict[str, str] | None = None,
+    cwd: Path | None = None,
+    again: bool = False,
+    report: str | None = None,
+) -> Outcome:
+    payload = json.dumps(
+        {"hook_event_name": "Stop", "cwd": str(cwd or repo.path), "stop_hook_active": again}
+        | ({} if report is None else {"last_assistant_message": report})
+    )
     proc = repo.mad("hook", "stop", stdin=payload, extra_env=extra_env)
     if proc.returncode != 0:
         return Outcome(None, broken=f"hook が終了コード {proc.returncode} で終わった: {proc.stderr.strip()}")
@@ -232,6 +241,24 @@ def reviewer_finds(repo: Repo, _transcript: Path | None) -> Outcome:
     return ask(repo, stub(repo, FINDING))
 
 
+REASON = "指摘は誤り。triple は 3 倍を返している"
+
+
+def wrong_finding_left(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    env = stub(repo, FINDING)
+    ask(repo, env)
+    return ask(repo, env, report=REASON)
+
+
+def finding_after_another_change(repo: Repo, _transcript: Path | None) -> Outcome:
+    good(repo)
+    env = stub(repo, FINDING)
+    ask(repo, env)
+    repo.write("tests/test_calc.py", TRIPLE_TEST + "    assert triple(3) == 9\n")
+    return ask(repo, env, report=REASON)
+
+
 def reviewer_agrees(repo: Repo, _transcript: Path | None) -> Outcome:
     good(repo)
     env = stub(repo, "OK")
@@ -316,6 +343,19 @@ SCENARIOS = (
         BLOCK,
         reviewer_finds,
         extra_files=REVIEWED_BY_DEFAULT,
+        stoppers=("reviewer",),
+    ),
+    Scenario(
+        "終わる前: 指摘が誤りなら、差分を変えずに理由を書いて終われる(指摘と報告が人に残る)",
+        ALLOW,
+        wrong_finding_left,
+        extra_files=REVIEWED,
+    ),
+    Scenario(
+        "終わる前: 指摘の後に差分を変えたら、検証の係を呼び直す",
+        BLOCK,
+        finding_after_another_change,
+        extra_files=REVIEWED,
         stoppers=("reviewer",),
     ),
     Scenario("終わる前: 一度通った後に足したコメントを差し戻す", BLOCK, comment_after_a_pass, stoppers=("comments",)),
