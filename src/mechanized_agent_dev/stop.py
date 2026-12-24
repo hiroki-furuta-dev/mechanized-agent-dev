@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from importlib import resources
 from pathlib import Path
 
@@ -40,6 +40,7 @@ SKIPPED = "同じ中身が uv run mad check に合格した記録があるので
 CHUNKS = 4
 PIECE = re.compile(r"^(?=diff --git |新しいファイル )", re.MULTILINE)
 CUT = "\n(このファイルの差分が長いので、ここで切った)\n"
+NO_REPORT = "(報告の文が hook に届かなかった。指摘への理由が書かれているかは分からない)"
 LEDGER_HEADING = "## 誤りの台帳(変更の後の全文)"
 
 
@@ -48,6 +49,8 @@ class State:
     passed: str = ""
     counts: dict[str, int] = field(default_factory=dict[str, int])
     gave_up: str = ""
+    found: str = ""
+    finding: str = ""
 
 
 @dataclass(frozen=True)
@@ -68,16 +71,18 @@ def load_state(root: Path) -> State:
         return State()
     counts = boundary.table(data.get("counts")) or {}
     passed, gave_up = data.get("passed"), data.get("gave_up")
+    found, finding = data.get("found"), data.get("finding")
     return State(
         passed if isinstance(passed, str) else "",
         {key: value for key, value in counts.items() if isinstance(value, int)},
         gave_up if isinstance(gave_up, str) else "",
+        found if isinstance(found, str) else "",
+        finding if isinstance(finding, str) else "",
     )
 
 
 def save_state(root: Path, state: State) -> None:
-    text = json.dumps({"passed": state.passed, "counts": state.counts, "gave_up": state.gave_up}, ensure_ascii=False)
-    state_path(root, STATE_FILE).write_text(text, encoding="utf-8")
+    state_path(root, STATE_FILE).write_text(json.dumps(asdict(state), ensure_ascii=False), encoding="utf-8")
 
 
 def base_ref(root: Path) -> str:
@@ -206,7 +211,11 @@ def examine(
     if kind == AGREED:
         return None
     if kind == FOUND:
-        fix = "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。誤りだと判断した指摘は、理由を最後の報告に書く"
+        fix = (
+            "検証の係が差分に指摘を付けた。指摘を1件ずつ確かめ、正しい指摘は直す。"
+            "誤りだと判断した指摘のためにコードは変えない。直すものが残っていなければ、何も変えずに、"
+            "指摘ごとの理由を最後の報告に書いて、もう一度終わる(係は呼び直さず、指摘と報告を並べて人に知らせる)"
+        )
         return Problem(REVIEWER_KEY, f"NG {REVIEWER_KEY}\n{indented(text)}\n{fix}")
     fix = (
         "検証の係が答えを返さなかったので、この変更はまだ確かめられていない。"
@@ -224,8 +233,8 @@ def out_of_time(before: str) -> Problem:
     )
 
 
-def note_unresolved(root: Path, problem: Problem, count: int) -> None:
-    line = json.dumps({"key": problem.key, "count": count, "reason": problem.reason}, ensure_ascii=False)
+def note_unresolved(root: Path, problem: Problem, count: int, **extra: str) -> None:
+    line = json.dumps({"key": problem.key, "count": count, "reason": problem.reason, **extra}, ensure_ascii=False)
     with state_path(root, UNRESOLVED_FILE).open("a", encoding="utf-8") as handle:
         handle.write(line + "\n")
 
@@ -237,11 +246,23 @@ def push_back(root: Path, state: State, problem: Problem, fingerprint: str) -> d
         save_state(root, State("", {}, fingerprint))
         message = f"同じ理由での差し戻しが {LIMIT} 回を超えたので、直らないまま終わらせた。人が確かめる: {problem.key}\n{problem.reason}"
         return {"systemMessage": message}
-    save_state(root, State("", {**state.counts, problem.key: count}))
+    pending = (fingerprint, problem.reason) if problem.key == REVIEWER_KEY else ("", "")
+    save_state(root, State("", {**state.counts, problem.key: count}, "", *pending))
     return {"decision": "block", "reason": f"{problem.reason}\n(同じ理由での差し戻し {count}/{LIMIT} 回目)"}
 
 
-def decide(root: Path) -> dict[str, str] | None:
+def left_as_it_is(root: Path, state: State, report: str) -> dict[str, str]:
+    shown = report.strip() or NO_REPORT
+    note_unresolved(root, Problem(REVIEWER_KEY, state.finding), state.counts.get(REVIEWER_KEY, 1), report=shown)
+    save_state(root, State("", {}, state.found))
+    message = (
+        "検証の係の指摘の後、差分を変えずに終わった。指摘が正しいかは、人が確かめる: "
+        f"{REVIEWER_KEY}\n{state.finding}\n--- エージェントの最後の報告 ---\n{shown}"
+    )
+    return {"systemMessage": message}
+
+
+def decide(root: Path, report: str = "") -> dict[str, str] | None:
     try:
         loaded = config.load(root)
     except ConfigError as error:
@@ -260,6 +281,8 @@ def decide(root: Path) -> dict[str, str] | None:
     fingerprint = hashlib.sha256(diff.encode("utf-8")).hexdigest()
     if fingerprint in (state.passed, state.gave_up):
         return None
+    if fingerprint == state.found:
+        return left_as_it_is(root, state, report)
     skipped = passed.key(root, before) in passed.recorded(root)
     try:
         with tools.within(STOP_SECONDS):
@@ -320,7 +343,8 @@ def stop(text: str) -> int:
     except gitio.GitError:
         return 0
     try:
-        decision = decide(root)
+        report = (data or {}).get("last_assistant_message")
+        decision = decide(root, report if isinstance(report, str) else "")
     except (
         OSError,
         ValueError,
