@@ -18,6 +18,7 @@ from mechanized_agent_dev.checks.cpp_mutation import (
 )
 from mechanized_agent_dev.checks.csharp_comments import TOKEN
 from mechanized_agent_dev.checks.csharp_test_guards import is_test_file
+from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, tally
 from mechanized_agent_dev.checks.python_mutation import Mutant, changed_lines, chosen, scratch
 from mechanized_agent_dev.model import Context, Result
 
@@ -34,7 +35,7 @@ FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
     f"この検査は、変更した行の演算子と数を、多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(dotnet test)を実行する。"
-    "変えるとビルドできなくなる場所は数えない"
+    "変えるとビルドできなくなる場所は、試した数に入れない"
 )
 
 
@@ -137,7 +138,7 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
     picked = chosen(found, LIMIT)
     targets = [target for target in csharp.targets(context) if (directory / target).is_file()]
     if not picked or not targets or not all(csharp.build(context, target).ok for target in targets):
-        return Result(NAME, True, 0)
+        return Result(NAME, True, 0, tally(len(found), len(picked), len(picked), ((UNBUILDABLE, len(picked)),), None))
     trials = prepared(directory, targets)
     if trials is None:
         return Result(NAME, False, 0, (unsound("dotnet-test"),))
@@ -148,7 +149,8 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
         for mutant, seen in outcomes
         if seen == ALIVE
     )
-    return Result(NAME, False, tried, (*messages, FIX)) if messages else Result(NAME, True, tried)
+    notes = tally(len(found), len(picked), len(picked), ((REFUSED, len(picked) - tried),), None)
+    return Result(NAME, False, tried, (*messages, *notes, FIX)) if messages else Result(NAME, True, tried, notes)
 
 
 def run(context: Context) -> Result:

@@ -135,7 +135,11 @@ def test_places_that_do_not_build_when_changed_are_not_counted(native: lab.Repo)
     source = scenarios.SOURCE + "\nstatic_assert(2 == 2);\nint three() { return 3; }\n"
     header = scenarios.HEADER + "int three();\n"
     test = scenarios.TEST.replace("twice(4) == 8", "twice(4) == 8 && three() == 3")
-    assert judged(native, {HEADER: header, SOURCE: source, TEST: test}) == (True, 1, ())
+    assert judged(native, {HEADER: header, SOURCE: source, TEST: test}) == (
+        True,
+        1,
+        ("変え方の候補 4 件: 試した 1、試していない 3(変えるとビルドできない 3)",),
+    )
 
 
 def test_a_mutant_that_never_ends_is_stopped_and_counts_as_killed(native: lab.Repo) -> None:
@@ -152,7 +156,8 @@ def test_a_mutant_that_never_ends_is_stopped_and_counts_as_killed(native: lab.Re
 def test_changes_that_cannot_be_examined_pass_with_zero(native: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     assert judged(native, {TEST: scenarios.BOUNDED_TEST}) == (True, 0, ())
     assert mutation.run(context(native, "other/a.cpp")).count == 0
-    assert judged(native, {SOURCE: scenarios.UNUSED}) == (True, 0, ())
+    unbuildable = "変え方の候補 2 件: 試した 0、試していない 2(変える前のコードをビルドできない 2)"
+    assert judged(native, {SOURCE: scenarios.UNUSED}) == (True, 0, (unbuildable,))
 
     def without_ctest(name: str) -> str | None:
         return None if name == "ctest" else "present"
@@ -210,8 +215,29 @@ def test_only_projects_that_hold_mutants_and_build_are_examined(
     monkeypatch.setattr(cpp, "projects", projects)
     monkeypatch.setattr(cpp, "build", build)
     monkeypatch.setattr(mutation, "survivors", survivors)
-    assert judged(native, BOUNDED) == (True, 2, ())
+    note = "変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)"
+    assert judged(native, BOUNDED) == (True, 2, (note,))
     assert built == ["native", "."] and asked == ["."]
+
+
+def test_places_over_the_limit_are_counted_with_the_places_tried(
+    native: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = scenarios.SOURCE + "".join(f"\nint more{index}() {{ return {index}; }}\n" for index in range(12))
+
+    def build(found: Context, _home: str) -> cpp.Build:
+        return cpp.Build(found.root, True, ())
+
+    def survivors(_directory: Path, _home: str, picked: list[Mutant]) -> tuple[int, list[Mutant]]:
+        return 9, picked[:1]
+
+    monkeypatch.setattr(cpp, "build", build)
+    monkeypatch.setattr(mutation, "survivors", survivors)
+    ok, count, messages = judged(native, {SOURCE: source})
+    assert (ok, count) == (False, 9) and messages[1:] == (
+        "変え方の候補 12 件: 試した 9、試していない 3(1回に試す数の上限を超えた 2、変えるとビルドできない 1)",
+        mutation.FIX,
+    )
 
 
 def test_the_cpp_kit_has_every_kind_of_check() -> None:
