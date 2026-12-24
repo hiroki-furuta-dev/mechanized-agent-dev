@@ -9,11 +9,52 @@ env:
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
   BASE: HEAD^1
   HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+  PARTS: ${{ vars.MAD_PARTS == '3' && '3' || '1' }}
+  FIRST: ${{ vars.MAD_PARTS == '3' && '--part 0/3 --share ../parts' || '' }}
 jobs:
   check-strict:
     runs-on: ubuntu-latest
     outputs:
+      parts: ${{ steps.parts.outputs.count }}
       protected: ${{ steps.protected.outputs.changed }}
+    steps:
+      - id: parts
+        run: echo "count=$PARTS" >> "$GITHUB_OUTPUT"
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv run --project ../tool mad check --base "$BASE" $FIRST | tee "$RUNNER_TEMP/strict.txt"
+        shell: bash
+        working-directory: work
+      - id: protected
+        if: failure()
+        run: if grep -q '^NG protected ' "$RUNNER_TEMP/strict.txt"; then echo changed=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.PARTS == '3'
+        with:
+          name: strict-0
+          path: parts
+          if-no-files-found: error
+          overwrite: true
+  strict-rest:
+    if: vars.MAD_PARTS == '3'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    runs-on: ubuntu-latest
     steps:
       - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -30,12 +71,45 @@ jobs:
       - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
         working-directory: work
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - run: uv run --project ../tool mad check --base "$BASE" | tee "$RUNNER_TEMP/strict.txt"
-        shell: bash
+      - run: uv run --project ../tool mad check --base "$BASE" --part ${{ matrix.part }}/3 --share ../parts
         working-directory: work
-      - id: protected
-        if: failure()
-        run: if grep -q '^NG protected ' "$RUNNER_TEMP/strict.txt"; then echo changed=true >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: strict-${{ matrix.part }}
+          path: parts
+          if-no-files-found: error
+          overwrite: true
+  strict-late:
+    needs: [check-strict, strict-rest]
+    if: needs.check-strict.outputs.parts == '3'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: strict-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv run --project ../tool mad check --base "$BASE" --part ${{ matrix.part }}/3 --join ../parts
+        working-directory: work
   protected-change:
     needs: [check-strict]
     if: always() && needs.check-strict.result == 'failure' && needs.check-strict.outputs.protected == 'true'
@@ -46,6 +120,52 @@ jobs:
   check-without-protected:
     needs: [protected-change]
     if: always() && needs.protected-change.result == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.parts.outputs.count }}
+    steps:
+      - id: parts
+        run: echo "count=$PARTS" >> "$GITHUB_OUTPUT"
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv sync --locked
+        working-directory: work
+      - run: uv run --locked python -P -c "$TOOL_COPY" "$RUNNER_TEMP/tool"
+        working-directory: tool
+        env:
+          TOOL_COPY: import pathlib, shutil, sys, mechanized_agent_dev as tool; shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE" $FIRST
+        working-directory: work
+        env:
+          MAD_ALLOW_PROTECTED: "1"
+          TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: env.PARTS == '3'
+        with:
+          name: loose-0
+          path: parts
+          if-no-files-found: error
+          overwrite: true
+  loose-rest:
+    needs: [protected-change]
+    if: always() && needs.protected-change.result == 'success' && vars.MAD_PARTS == '3'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-latest
     steps:
       - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
@@ -69,21 +189,72 @@ jobs:
         working-directory: tool
         env:
           TOOL_COPY: import pathlib, shutil, sys, mechanized_agent_dev as tool; shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))
-      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE"
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE" --part ${{ matrix.part }}/3 --share ../parts
+        working-directory: work
+        env:
+          MAD_ALLOW_PROTECTED: "1"
+          TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: loose-${{ matrix.part }}
+          path: parts
+          if-no-files-found: error
+          overwrite: true
+  loose-late:
+    needs: [check-without-protected, loose-rest]
+    if: always() && needs.check-without-protected.result == 'success' && needs.check-without-protected.outputs.parts == '3' && needs.loose-rest.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: loose-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TOOL_REF }}
+          path: tool
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: work
+          fetch-depth: 0
+          persist-credentials: false
+      - run: git checkout --detach "$TOOL_REF" && git -c user.name=check -c user.email=check@example.invalid merge --no-ff --no-edit "$HEAD_SHA"
+        working-directory: work
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - run: uv sync --locked
+        working-directory: work
+      - run: uv run --locked python -P -c "$TOOL_COPY" "$RUNNER_TEMP/tool"
+        working-directory: tool
+        env:
+          TOOL_COPY: import pathlib, shutil, sys, mechanized_agent_dev as tool; shutil.copytree(pathlib.Path(tool.__file__).parent, pathlib.Path(sys.argv[1], tool.__name__))
+      - run: uv run --no-sync python -c "$TOOL_ENTRY" "$RUNNER_TEMP/tool" check --base "$BASE" --part ${{ matrix.part }}/3 --join ../parts
         working-directory: work
         env:
           MAD_ALLOW_PROTECTED: "1"
           TOOL_ENTRY: import sys; sys.path.insert(0, sys.argv.pop(1)); from mechanized_agent_dev import cli; sys.exit(cli.main())
   check:
-    needs: [check-strict, protected-change, check-without-protected]
+    needs: [check-strict, strict-rest, strict-late, protected-change, check-without-protected, loose-rest, loose-late]
     if: always()
     runs-on: ubuntu-latest
     env:
       STRICT: ${{ needs.check-strict.result }}
       LOOSE: ${{ needs.check-without-protected.result }}
       APPROVAL: ${{ needs.protected-change.result }}
+      STRICT_PARTS: ${{ needs.check-strict.outputs.parts }}
+      STRICT_SPLIT: ${{ needs.strict-rest.result }}/${{ needs.strict-late.result }}
+      LOOSE_PARTS: ${{ needs.check-without-protected.outputs.parts }}
+      LOOSE_SPLIT: ${{ needs.loose-rest.result }}/${{ needs.loose-late.result }}
     steps:
       - run: |
-          test "$STRICT" = success && exit 0
+          whole() { test "$1" = success && { test "$2" = 1 || { test "$2" = 3 && test "$3" = success/success; }; }; }
+          whole "$STRICT" "$STRICT_PARTS" "$STRICT_SPLIT" && exit 0
           test "$APPROVAL" = success || exit 1
-          test "$LOOSE" = success
+          whole "$LOOSE" "$LOOSE_PARTS" "$LOOSE_SPLIT"

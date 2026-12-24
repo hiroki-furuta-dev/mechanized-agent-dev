@@ -27,6 +27,7 @@ uv run mad init --update
 - 保護する対象に触れない PR は、`check-strict` が合格すると `check` が緑になる。
 - 保護する対象(`pyproject.toml` と、`[tool.mad]` の `protected` に書いたもの)を変える PR は、`check-strict` が落ち、Environment `protected-change` の承認を待つ。承認の後、PR の側の環境(PR の `uv.lock`)で、main が固定した版の検査のコードがもう一度検査する。依存を足す PR と、この道具の版を上げる PR は、この道を通る。
 - 既定のブランチの名前は `main` に固定している。
+- 検査は、既定では1つの job で続けて流す。テストが長いリポジトリでは、リポジトリの変数で3つに分けて並べられる(下の「検査を分けて並べる」)。
 
 置いただけでは働かない。リポジトリの管理者が、GitHub の画面で次の設定をする。
 
@@ -44,5 +45,16 @@ uv run mad init --update
 | `workflow_dispatch` | いけない | 既定のブランチにある workflow を、任意のブランチに対して起動でき、結果はそのブランチの commit に付く |
 
 `pull_request_target` だけを許す方針で、PR が足した workflow が `push` でも `pull_request` でも始まらないことは、このリポジトリで確かめた。表のほかの行は GitHub の文書の記述によるもので、実物では確かめていない。
+
+### 検査を分けて並べる
+
+「Settings」→「Secrets and variables」→「Actions」→「Variables」で、リポジトリの変数 `MAD_PARTS` を `3` にすると、テストを3つの job に分けて並べ、全部が終わった後に、コードを変えて確かめる検査も3つに分けて並べる。変数が無いときと、`3` のほかの値のときは分けない。
+
+- 2段目は、流したテストの名前をテストの一覧と照合する。抜けか重なりがあれば落ちる。
+- 必須の検査は `check` の1つのまま変わらない。分けた job が1つでも落ちるか、流れなければ、緑にならない。
+- 途中で変数を変えた実行は、緑にならないことがある。もう一度流す。
+- テストが数分で終わるなら、分けない方が早い。job ごとに準備の時間がかかる。
+
+### 別の機械で動かす
 
 別の機械(self-hosted runner)で動かす workflow を足すときは、`schedule` か `repository_dispatch` で始め、job の名前を `check` にしない。公開リポジトリで、PR のコードを自分の機械の runner で自動で動かす形にはしない。
