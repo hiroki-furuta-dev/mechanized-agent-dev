@@ -48,6 +48,11 @@ def mine(names: tuple[str, ...], part: Part) -> tuple[str, ...]:
     return names[part.index :: part.total]
 
 
+def largest(names: tuple[str, ...], total: int) -> int:
+    whole, rest = divmod(len(names), total)
+    return whole + 1 if rest else whole
+
+
 def path_of(part: Part, index: int) -> Path:
     return part.share / f"part-{index}-of-{part.total}.json"
 
