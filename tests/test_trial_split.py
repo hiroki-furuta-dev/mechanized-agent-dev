@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 from mechanized_agent_dev import parts
@@ -13,3 +14,7 @@ def test_the_largest_part_is_rounded_up() -> None:
     assert parts.largest(("a", "b", "c", "d"), 3) == 2
     assert parts.largest(("a", "b", "c"), 3) == 1
     assert parts.largest((), 3) == 0
+
+
+def test_this_one_fails_only_in_ci() -> None:
+    assert "GITHUB_ACTIONS" not in os.environ
