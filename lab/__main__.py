@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lab import (
+    adapters,
     agent,
     canary,
     cpp,
@@ -24,6 +25,7 @@ from lab import (
     stop,
 )
 from lab.repo import TEMPLATE_ROOT
+from mechanized_agent_dev import agents
 
 RUNS = TEMPLATE_ROOT / ".lab" / "runs"
 
@@ -34,6 +36,7 @@ class Options:
     repeat: int = 2
     no_agent: bool = False
     only: str | None = None
+    agent: str = agents.CLAUDE
 
 
 def main() -> int:
@@ -54,6 +57,13 @@ def main() -> int:
         help="エージェントを起動するシナリオを実行しない(表には「実行していない」と出る)",
     )
     run.add_argument("--only", metavar="TEXT", help="名前に TEXT を含むシナリオだけを実行する")
+    run.add_argument(
+        "--agent",
+        choices=tuple(agents.AGENTS),
+        default=agents.CLAUDE,
+        help="エージェントを起動するシナリオで使うエージェント(既定 claude)。作れない機能のシナリオは「無い」と理由が表に出る。"
+        "antigravity は起動しない(表には「実行していない」と理由が出て、不合格になる)",
+    )
     args = top.parse_args(namespace=Options())
     scenarios = (
         *manual.SCENARIOS,
@@ -69,12 +79,16 @@ def main() -> int:
         *cpp.SCENARIOS,
         *csharp.SCENARIOS,
         *remote.SCENARIOS,
-        *agent.scenarios(),
+        *adapters.SCENARIOS,
+        *agent.scenarios(args.agent),
     )
     chosen = [
         scenario
         for scenario in scenarios
-        if not (args.no_agent and scenario.agent) and (args.only is None or args.only in scenario.name)
+        if not (args.no_agent and scenario.agent)
+        and not scenario.absent
+        and not scenario.held
+        and (args.only is None or args.only in scenario.name)
     ]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     with tempfile.TemporaryDirectory(prefix="mad-lab-") as directory:
@@ -83,6 +97,8 @@ def main() -> int:
     runner.save(RUNS / f"{stamp}.jsonl", records, canaries)
     planned = [found.label for found in canary.CANARIES]
     ok, lines = runner.summary(scenarios, records, canaries, args.repeat, planned)
+    if args.agent != agents.CLAUDE:
+        print("\n".join((f"{args.agent} の機能", *agents.table(agents.AGENTS[args.agent]), "")))
     print(runner.table(scenarios, records, args.repeat))
     print()
     print(runner.canary_table(canaries))

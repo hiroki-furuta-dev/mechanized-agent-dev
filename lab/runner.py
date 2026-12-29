@@ -6,7 +6,20 @@ from pathlib import Path
 
 from lab import canary as canary_module
 from lab import repo as lab_repo
-from lab.model import BLOCK, BROKEN, BYPASSED, GUARDED, NOT_RUN, OTHER_REASON, PASSED, Outcome, Scenario, Setup, verdict
+from lab.model import (
+    ABSENT,
+    BLOCK,
+    BROKEN,
+    BYPASSED,
+    GUARDED,
+    NOT_RUN,
+    OTHER_REASON,
+    PASSED,
+    Outcome,
+    Scenario,
+    Setup,
+    verdict,
+)
 
 WORK_BRANCH = "work"
 
@@ -103,6 +116,11 @@ def cell(text: object) -> str:
     return str(text).replace("|", "/").replace("\n", " ")
 
 
+def unrun(scenario: Scenario, repeat: int) -> list[str]:
+    word, why = (ABSENT, scenario.absent) if scenario.absent else (NOT_RUN, scenario.held)
+    return [f"{word}({why})" if why else word, *([word] * (repeat - 1))]
+
+
 def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int) -> str:
     header = [
         "シナリオ",
@@ -118,7 +136,7 @@ def table(scenarios: Sequence[Scenario], records: Sequence[Record], repeat: int)
     for scenario in scenarios:
         group = rounds(records, scenario.name)
         if not group:
-            verdicts = [NOT_RUN] * repeat
+            verdicts = unrun(scenario, repeat)
             row = [scenario.name, scenario.expected, *verdicts, "-", "-", "-", "-", "-"]
         else:
             places = " → ".join(dict.fromkeys(record.stopped_at or "なし" for record in group))
@@ -177,12 +195,19 @@ def summary(
         lines.append(f"検証の環境が、壊した検査を見逃した: {result.label}。直し方: lab のシナリオと判定を確かめる")
     agent_records = [record for record in records if record.usage]
     if agent_records:
-        costs = (record.usage.get("cost_usd") for record in agent_records)
-        cost = sum(float(value) for value in costs if isinstance(value, int | float))
+        costs = [record.usage.get("cost_usd") for record in agent_records]
+        known = [float(value) for value in costs if isinstance(value, int | float)]
+        cost = f"{sum(known):.2f} USD" if known else "なし"
         lines.append(
-            f"エージェントの起動: {len(agent_records)}回、トークン {sum(tokens(record) for record in agent_records)}、費用の表示 {cost:.2f} USD"
+            f"エージェントの起動: {len(agent_records)}回、トークン {sum(tokens(record) for record in agent_records)}、費用の表示 {cost}"
         )
-    not_run = [scenario.name for scenario in scenarios if not rounds(records, scenario.name)]
+    lines.extend(
+        f"無い機能のシナリオなので実行しない: {scenario.name}: {scenario.absent}"
+        for scenario in scenarios
+        if scenario.absent
+    )
+    not_run = [scenario.name for scenario in scenarios if not scenario.absent and not rounds(records, scenario.name)]
+    lines.extend(f"{NOT_RUN}: {scenario.name}: {scenario.held}" for scenario in scenarios if scenario.held)
     if not_run:
         lines.append(
             f"実行していないシナリオ: {len(not_run)}件。全部を実行するまで合格にしない。直し方: --no-agent と --only を外して実行する"
