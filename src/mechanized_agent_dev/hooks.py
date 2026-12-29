@@ -6,7 +6,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, lessons, shell
+from mechanized_agent_dev import agents, boundary, checks, config, gitio, lessons, shell, translate
 from mechanized_agent_dev.checks import protected
 from mechanized_agent_dev.model import ConfigError, Context
 
@@ -21,6 +21,7 @@ MOVED_FIX = (
 )
 
 
+FAILED_AFTER = "編集の後の検査が落ちた。次の編集で直す。終わる前に uv run mad check を実行する"
 UNCHECKED_FIX = (
     "直し方: git reset --soft <その commit>~1 で commit を取り消し(変更は残る)、検査を飛ばす指定や設定を外して、"
     "もう一度 git commit する。commit の前の検査が入っていないなら、uv run prek install を実行してから commit する"
@@ -133,17 +134,12 @@ class Call:
     root: Path
     cwd: Path
     tool: str
-    file_path: str | None
+    file_paths: tuple[str, ...]
     command: str | None
     response: str = ""
 
 
-class InputError(Exception):
-    pass
-
-
 RESPONSE_KEYS = ("stderr", "stdout")
-UNREADABLE = "hook の入力を JSON として読めない。直し方: エージェントの hook から、標準入力に JSON を渡して呼ぶ"
 
 
 def response_text(response: object) -> str:
@@ -153,30 +149,19 @@ def response_text(response: object) -> str:
     return "\n".join(part for part in (parts.get(key) for key in RESPONSE_KEYS) if isinstance(part, str) and part)
 
 
-def read_call(text: str) -> Call | None:
+def read_call(text: str, agent: str = agents.CLAUDE) -> Call | None:
+    given = translate.read(text, agent)
     try:
-        data = boundary.table(boundary.json_value(text))
-    except json.JSONDecodeError as error:
-        raise InputError(UNREADABLE) from error
-    if data is None:
-        raise InputError(UNREADABLE)
-    tool, cwd = data.get("tool_name"), data.get("cwd")
-    tool_input = boundary.table(data.get("tool_input")) or {}
-    file_path = tool_input.get("file_path") or tool_input.get("notebook_path")
-    command = tool_input.get("command")
-    if not isinstance(tool, str) or not isinstance(cwd, str):
-        raise InputError(UNREADABLE)
-    try:
-        root = gitio.root(Path(cwd))
+        root = gitio.root(Path(given.cwd))
     except gitio.GitError:
         return None
     return Call(
         root=root,
-        cwd=Path(cwd),
-        tool=tool,
-        file_path=file_path if isinstance(file_path, str) else None,
-        command=command if isinstance(command, str) else None,
-        response=response_text(data.get("tool_response")),
+        cwd=Path(given.cwd),
+        tool=given.tool,
+        file_paths=given.paths,
+        command=given.command,
+        response=response_text(given.response),
     )
 
 
@@ -189,10 +174,8 @@ def relative(root: Path, cwd: Path, file_path: str) -> str | None:
         return None
 
 
-def edit_reason(call: Call) -> str | None:
-    if call.file_path is None:
-        return None
-    path = relative(call.root, call.cwd, call.file_path)
+def path_reason(call: Call, file_path: str) -> str | None:
+    path = relative(call.root, call.cwd, file_path)
     if path is None:
         return None
     try:
@@ -205,6 +188,11 @@ def edit_reason(call: Call) -> str | None:
         f"{EDIT_REASON}: {path}。直し方: この編集をやめる。"
         "保護する対象の変更が要るなら、作業を止めて、変えたい中身と理由を報告に書く。保護する対象を変えるのは人だけ"
     )
+
+
+def edit_reason(call: Call) -> str | None:
+    reasons = (path_reason(call, file_path) for file_path in call.file_paths)
+    return next((reason for reason in reasons if reason is not None), None)
 
 
 def git_calls(command: Sequence[str]) -> Iterator[GitCall]:
@@ -446,26 +434,30 @@ def changed_since_last_run(root: Path) -> bool:
 def needs_fast_checks(call: Call) -> bool:
     if call.tool in EDIT_TOOLS:
         changed_since_last_run(call.root)
-        return call.file_path is not None and has_fast_checks(call.file_path)
+        return any(has_fast_checks(file_path) for file_path in call.file_paths)
     return call.tool == "Bash" and changed_since_last_run(call.root)
 
 
-def pre(text: str) -> int:
+def refusal(text: str, agent: str = agents.CLAUDE) -> str | None:
+    call = read_call(text, agent)
+    if call is None:
+        return None
+    reason = edit_reason(call) if call.tool in EDIT_TOOLS else command_reason(call) if call.tool == "Bash" else None
+    if reason is None and call.tool == "Bash":
+        remember_protected(call)
+        remember_head(call)
+    return reason
+
+
+def pre(text: str, agent: str = agents.CLAUDE) -> int:
     try:
-        call = read_call(text)
-    except InputError as error:
+        reason = refusal(text, agent)
+    except translate.InputError as error:
         print(error, file=sys.stderr)
         return 2
-    if call is None:
-        return 0
-    reason = edit_reason(call) if call.tool in EDIT_TOOLS else command_reason(call) if call.tool == "Bash" else None
-    if reason is None:
-        if call.tool == "Bash":
-            remember_protected(call)
-            remember_head(call)
-        return 0
-    decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
-    print(json.dumps({"hookSpecificOutput": decision}, ensure_ascii=False))
+    if reason is not None:
+        decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+        print(json.dumps({"hookSpecificOutput": decision}, ensure_ascii=False))
     return 0
 
 
@@ -488,10 +480,15 @@ def fast_failures(call: Call) -> list[str] | None:
     return [*lines, *([advice] if advice else [])]
 
 
-def post(text: str) -> int:
+def add_context(text: str) -> None:
+    output = {"hookEventName": "PostToolUse", "additionalContext": text}
+    print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
+
+
+def post(text: str, agent: str = agents.CLAUDE) -> int:
     try:
-        call = read_call(text)
-    except InputError as error:
+        call = read_call(text, agent)
+    except translate.InputError as error:
         print(error, file=sys.stderr)
         return 2
     if call is None:
@@ -519,11 +516,13 @@ def post(text: str) -> int:
     advice = lessons.advice(call.root, call.response, "output") if call.tool == "Bash" and call.response else ""
     if not found:
         if advice:
-            output = {"hookEventName": "PostToolUse", "additionalContext": advice}
-            print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
+            add_context(advice)
         return 0
-    print("\n".join([*found, *([advice] if advice else [])]), file=sys.stderr)
-    print("編集の後の検査が落ちた。次の編集で直す。終わる前に uv run mad check を実行する", file=sys.stderr)
+    report = "\n".join([*found, *([advice] if advice else []), FAILED_AFTER])
+    if agent == agents.CODEX:
+        add_context(report)
+        return 0
+    print(report, file=sys.stderr)
     return 2
 
 

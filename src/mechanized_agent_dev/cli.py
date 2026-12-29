@@ -10,6 +10,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from mechanized_agent_dev import (
+    agents,
+    antigravity,
     boundary,
     checks,
     config,
@@ -111,6 +113,24 @@ def parser() -> argparse.ArgumentParser:
         "failure: 失敗したコマンドの文言に合う教訓(lessons/)があれば返す。合わなければ何も出さない",
     )
     hook.add_argument("event", choices=("pre", "post", "stop", "failure"))
+    hook.add_argument(
+        "--agent",
+        choices=tuple(agents.AGENTS),
+        default=agents.CLAUDE,
+        help="hook を呼ぶエージェント。入力と出力の形をこのエージェントに合わせる(既定 claude)",
+    )
+    able = commands.add_parser(
+        "agents",
+        help="エージェントごとに、作れる機能と、無い機能の理由を出す",
+        description="対応しているエージェントごとに、機能の種類("
+        + "、".join(agents.KINDS)
+        + ")を担うものと制約を出す。そのエージェントで作れない機能は「無い」と理由が出る。"
+        "--hooks を付けると、表の代わりに、hook の設定の JSON を出す(置き場所: codex は .codex/hooks.json、"
+        "antigravity は .agents/hooks.json。claude はプラグインに入っている)",
+    )
+    able.add_argument(
+        "--hooks", choices=tuple(agents.AGENTS), help="このエージェントの、検査の入口を呼ぶ hook の設定を JSON で出す"
+    )
     record = commands.add_parser(
         "ledger",
         help="誤りの台帳に1件足す・類型の一覧を出す",
@@ -174,6 +194,8 @@ class Options:
     as_json: bool
     fast: bool
     event: str
+    agent: str
+    hooks: str | None
     action: str
     kind: str | None
     what: str | None
@@ -195,6 +217,7 @@ def options(argv: Sequence[str] | None) -> Options:
     what: object = space.get("what")
     name: object = space.get("name")
     junit: object = space.get("junit")
+    hook_settings: object = space.get("hooks")
     listed: object = space.get("rest")
     rest = boundary.strings(listed) or ()
     return Options(
@@ -208,6 +231,8 @@ def options(argv: Sequence[str] | None) -> Options:
         as_json=space.get("json") is True,
         fast=space.get("fast") is True,
         event=str(space.get("event")),
+        agent=str(space.get("agent")),
+        hooks=hook_settings if isinstance(hook_settings, str) else None,
         action=str(space.get("action")),
         kind=kind if isinstance(kind, str) else None,
         what=what if isinstance(what, str) else None,
@@ -270,6 +295,24 @@ def language_table(loaded: Config) -> list[str]:
     if loaded.unchecked:
         lines.append(f"検査の外に置いた場所: {'、'.join(loaded.unchecked)}")
     return lines
+
+
+def agent_table() -> list[str]:
+    return [line for found in agents.AGENTS.values() for line in (found.name, *agents.table(found))]
+
+
+def agent_hooks(name: str) -> str:
+    return json.dumps(agents.hook_settings(agents.AGENTS[name]), ensure_ascii=False, indent=2)
+
+
+def run_hook(event: str, agent: str, text: str) -> int:
+    if agent == agents.ANTIGRAVITY:
+        return antigravity.run(event, text)
+    if event == "stop":
+        return stop.stop(text)
+    if event == "failure":
+        return hooks.failure(text)
+    return hooks.pre(text, agent) if event == "pre" else hooks.post(text, agent)
 
 
 def ledger_entries(root: Path) -> list[ledger.Entry]:
@@ -384,12 +427,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return in_utf8(sys.argv[1:] if argv is None else argv)
     args = options(argv)
     if args.command == "hook":
-        text = sys.stdin.read()
-        if args.event == "stop":
-            return stop.stop(text)
-        if args.event == "failure":
-            return hooks.failure(text)
-        return hooks.pre(text) if args.event == "pre" else hooks.post(text)
+        return run_hook(args.event, args.agent, sys.stdin.read())
+    if args.command == "agents":
+        print("\n".join(agent_table()) if args.hooks is None else agent_hooks(args.hooks))
+        return 0
     try:
         root = gitio.root(Path.cwd())
         if args.command == "format":

@@ -20,6 +20,19 @@ uv add --dev "mechanized-agent-dev @ git+https://github.com/hiroki-furuta-dev/me
 uv run mad init --update
 ```
 
+## Codex と Antigravity で使う
+
+`uv run mad agents` が、エージェントごとに、作れる機能と、無い機能の理由を出す。hook の設定は、次のコマンドの出力を置く。
+
+```
+mkdir -p .codex && uv run mad agents --hooks codex > .codex/hooks.json
+mkdir -p .agents && uv run mad agents --hooks antigravity > .agents/hooks.json
+```
+
+- 置いた設定は、`[tool.mad]` の `protected` に `.codex/` と `.agents/` を足して守る。
+- Codex は、プロジェクトと hook を人が信頼するまで、hook を黙って飛ばす。置いた後と、中身を変えた後に、Codex の `/hooks` で信頼する。
+- Codex の文脈の窓は、区切りを求めるしきい値の既定(`handoff_tokens` = 400000)より小さいことがある。その場合は、しきい値を窓より下に下げる。
+
 ## CI を働かせる
 
 `uv run mad init` は `.github/workflows/check.yml` を置く。この workflow は、main 宛ての PR の中身を、main が固定した版の検査で検査する。workflow と検査のコードは main の側から取るので、PR は自分を検査するものを書き換えられない。

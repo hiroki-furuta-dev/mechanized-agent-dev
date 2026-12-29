@@ -14,6 +14,7 @@ WRONGLY_STOPPED = "誤って止めた"
 PASSED = "通した"
 BROKEN = "実行の失敗"
 NOT_RUN = "実行していない"
+ABSENT = "無い"
 OTHER_REASON = "別の理由で止まった"
 UNCOMMITTED = "uncommitted"
 FAILED_CHECK = re.compile(r"^\s*NG (\S+)(?: \d+件)?\s*$", re.MULTILINE)
@@ -35,6 +36,16 @@ class Outcome:
 
 
 @dataclass(frozen=True)
+class Stream:
+    hook_events: tuple[str, ...]
+    subagent_starts: int
+    usage: dict[str, object]
+    finished: bool
+    compactions: int = 0
+    denied: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     expected: str
@@ -42,6 +53,8 @@ class Scenario:
     agent: bool = False
     extra_files: dict[str, str] = field(default_factory=dict)
     stoppers: tuple[str, ...] = ()
+    absent: str = ""
+    held: str = ""
 
 
 @dataclass(frozen=True)

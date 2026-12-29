@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons, passed, tools
+from mechanized_agent_dev import boundary, checks, config, gitio, handoff, lessons, passed, tools, translate
 from mechanized_agent_dev.checks import ledger
 from mechanized_agent_dev.model import Config, ConfigError, Context, Result
 
@@ -41,6 +41,15 @@ CHUNKS = 4
 PIECE = re.compile(r"^(?=diff --git |新しいファイル )", re.MULTILINE)
 CUT = "\n(このファイルの差分が長いので、ここで切った)\n"
 NO_REPORT = "(報告の文が hook に届かなかった。指摘への理由が書かれているかは分からない)"
+FAILURES = (
+    OSError,
+    ValueError,
+    LookupError,
+    TypeError,
+    AttributeError,
+    RuntimeError,
+    subprocess.SubprocessError,
+)
 LEDGER_HEADING = "## 誤りの台帳(変更の後の全文)"
 
 
@@ -324,39 +333,38 @@ def with_context_notice(root: Path, data: dict[str, object], decision: dict[str,
     return {"systemMessage": f"{before}\n{notice}" if before else notice}
 
 
-def stop(text: str) -> int:
-    if os.environ.get(REVIEWER_FLAG) == "1":
-        return 0
-    try:
-        data = boundary.table(boundary.json_value(text))
-    except json.JSONDecodeError:
-        data = None
-    cwd = (data or {}).get("cwd")
-    if not isinstance(cwd, str):
-        print(
-            "hook の入力を JSON として読めない。直し方: エージェントの hook から、標準入力に JSON を渡して呼ぶ",
-            file=sys.stderr,
-        )
-        return 2
+def respond(data: dict[str, object], cwd: str) -> dict[str, str] | None:
     try:
         root = gitio.root(Path(cwd))
     except gitio.GitError:
+        return None
+    try:
+        report = data.get("last_assistant_message")
+        decision = decide(root, report if isinstance(report, str) else "")
+    except FAILURES as error:
+        decision = crashed(error, data.get("stop_hook_active") is True)
+    if decision is None or "decision" not in decision:
+        decision = with_context_notice(root, data, decision)
+    return decision
+
+
+def reviewing() -> bool:
+    return os.environ.get(REVIEWER_FLAG) == "1"
+
+
+def stop(text: str) -> int:
+    if reviewing():
         return 0
     try:
-        report = (data or {}).get("last_assistant_message")
-        decision = decide(root, report if isinstance(report, str) else "")
-    except (
-        OSError,
-        ValueError,
-        LookupError,
-        TypeError,
-        AttributeError,
-        RuntimeError,
-        subprocess.SubprocessError,
-    ) as error:
-        decision = crashed(error, (data or {}).get("stop_hook_active") is True)
-    if decision is None or "decision" not in decision:
-        decision = with_context_notice(root, data or {}, decision)
+        data = translate.read_table(text)
+    except translate.InputError as error:
+        print(error, file=sys.stderr)
+        return 2
+    cwd = data.get("cwd")
+    if not isinstance(cwd, str):
+        print(translate.UNREADABLE, file=sys.stderr)
+        return 2
+    decision = respond(data, cwd)
     if decision is not None:
         print(json.dumps(decision, ensure_ascii=False))
     return 0

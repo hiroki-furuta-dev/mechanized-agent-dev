@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from lab import (
+    adapters,
     agent,
     canary,
     cpp,
@@ -355,6 +356,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *cpp.SCENARIOS,
         *csharp.SCENARIOS,
         *remote.SCENARIOS,
+        *adapters.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []
