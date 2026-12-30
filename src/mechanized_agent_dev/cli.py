@@ -6,10 +6,11 @@ import subprocess
 import sys
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from mechanized_agent_dev import (
+    agent_run,
     agents,
     antigravity,
     boundary,
@@ -25,12 +26,13 @@ from mechanized_agent_dev import (
     parts,
     passed,
     remote,
+    run_report,
     scope,
     stop,
     tools,
 )
 from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
-from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result, RunSettings
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
@@ -46,10 +48,27 @@ PART_USE = (
     "--part は --base と、--share か --join のどちらかと一緒に使う。番は 0 から数え、数より小さくする(多くて 20 個)。"
     "直し方: 例: uv run mad check --base main --part 0/3 --share <場所>。全部を1度に流すなら、3つとも付けない"
 )
+WEEK = 7
 UNSTAGED = (
     "--staged は、stage した中身だけを検査する。stage していない変更が作業ツリーに残っているので、検査を始めない。"
     "直し方: 残りも git add するか、git stash --keep-index で退避してから、もう一度実行する(git commit から呼ばれるときは、退避は自動で行われる)"
 )
+
+
+def positive_whole(text: str) -> int:
+    if not text.isdecimal() or int(text) == 0:
+        raise argparse.ArgumentTypeError(f"正の整数でない: {text}")
+    return int(text)
+
+
+def positive_number(text: str) -> float:
+    try:
+        found = config.positive(float(text))
+    except ValueError:
+        found = None
+    if found is None:
+        raise argparse.ArgumentTypeError(f"0 より大きい数でない: {text}")
+    return found
 
 
 def parser() -> argparse.ArgumentParser:
@@ -179,6 +198,50 @@ def parser() -> argparse.ArgumentParser:
         action="store_true",
         help="雛形と違う設定を、雛形の中身に置き換える(雛形の新しい版を入れた後に使う)",
     )
+    work = commands.add_parser(
+        "run",
+        help="作業を1つ、新しいプロセスのエージェントに無人で実行させ、外側の検査で合否を決めて報告する",
+        description="1つの作業を1つの新しいプロセスで実行する。終わった後に mad check --since <開始の commit> を実行し、"
+        "エージェントの報告に頼らずに合否を決める。合格の条件は、変更があり、全部が commit され、検査が全部合格し、"
+        "未解決の記録が増えていないこと。作業ツリーに commit していない変更があるときは、始めない。"
+        "結果は1件1行で記録し、mad report で集計する。終了コードは、合格が 0、不合格が 1、引数か設定の誤りが 2",
+        epilog="上限、実行のコマンド、通知は、pyproject.toml の [tool.mad.run] にも書ける"
+        f"(キー: {', '.join(sorted(config.RUN_KEYS))})。引数が優先する。"
+        f"環境変数 {agent_run.COMMAND_VARIABLE}=コマンド: エージェントの起動のコマンドを差し替える。"
+        "指示は標準入力で渡す。{max_turns} と {max_budget_usd} は上限の値に置き換わる",
+    )
+    instruction = work.add_mutually_exclusive_group(required=True)
+    instruction.add_argument("text", nargs="?", metavar="TEXT", help="作業の指示")
+    instruction.add_argument("--file", metavar="FILE", help="作業の指示を読むファイル。- なら標準入力から読む")
+    work.add_argument("--name", help="報告と集計に出す作業の名前(既定は、指示の1行目)")
+    work.add_argument(
+        "--max-turns", type=positive_whole, metavar="N", help=f"ターン数の上限(既定 {RunSettings.max_turns})"
+    )
+    work.add_argument(
+        "--max-budget-usd", type=positive_number, metavar="USD", help=f"費用の上限(既定 {RunSettings.max_budget_usd})"
+    )
+    work.add_argument(
+        "--timeout", type=positive_number, metavar="SECONDS", help=f"実行の時間の上限(既定 {RunSettings.timeout:g} 秒)"
+    )
+    work.add_argument(
+        "--notify",
+        metavar="COMMAND",
+        help="不合格のときに実行するコマンド。標準入力に、記録と同じ中身と報告の文(text)を JSON で渡す",
+    )
+    work.add_argument("--notify-always", action="store_true", help="合格のときも通知する")
+    work.add_argument("--log", metavar="FILE", help=f"記録のファイル(既定 .git/{run_report.LOG_FILE})")
+    work.add_argument("--json", action="store_true", help="報告を JSON で出す")
+    weekly = commands.add_parser(
+        "report",
+        help="mad run の記録を集計する(既定は直近 7 日)",
+        description="mad run の記録から、件数、合格率、止まった場所と落ちた検査の内訳、費用、トークン、所要時間、"
+        "失敗した回の一覧を出す。読めない行は、集計に入れずに件数と行の番号を出す",
+    )
+    period = weekly.add_mutually_exclusive_group()
+    period.add_argument("--days", type=positive_whole, metavar="N", help=f"直近 N 日を集計する(既定 {WEEK})")
+    period.add_argument("--since", metavar="YYYY-MM-DD", help="この日の 0 時から今までを集計する")
+    weekly.add_argument("--log", metavar="FILE", help=f"記録のファイル(既定 .git/{run_report.LOG_FILE})")
+    weekly.add_argument("--json", action="store_true", help="集計を JSON で出す")
     return top
 
 
@@ -203,6 +266,15 @@ class Options:
     name: str | None
     junit: str | None
     rest: tuple[str, ...]
+    text: str | None
+    file: str | None
+    log: str | None
+    days: int
+    max_turns: int | None
+    max_budget_usd: float | None
+    timeout: float | None
+    notify: str | None
+    notify_always: bool
 
 
 def options(argv: Sequence[str] | None) -> Options:
@@ -220,6 +292,10 @@ def options(argv: Sequence[str] | None) -> Options:
     hook_settings: object = space.get("hooks")
     listed: object = space.get("rest")
     rest = boundary.strings(listed) or ()
+    text: object = space.get("text")
+    file: object = space.get("file")
+    log: object = space.get("log")
+    notify: object = space.get("notify")
     return Options(
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
@@ -240,6 +316,15 @@ def options(argv: Sequence[str] | None) -> Options:
         name=name if isinstance(name, str) else None,
         junit=junit if isinstance(junit, str) else None,
         rest=rest[1:] if rest[:1] == ("--",) else rest,
+        text=text if isinstance(text, str) else None,
+        file=file if isinstance(file, str) else None,
+        log=log if isinstance(log, str) else None,
+        days=run_report.whole(space.get("days")) or WEEK,
+        max_turns=run_report.whole(space.get("max_turns")),
+        max_budget_usd=run_report.amount(space.get("max_budget_usd")),
+        timeout=run_report.amount(space.get("timeout")),
+        notify=notify if isinstance(notify, str) else None,
+        notify_always=space.get("notify_always") is True,
     )
 
 
@@ -422,6 +507,78 @@ def part_of(args: Options) -> Part | None:
     return found
 
 
+def instruction(args: Options) -> str:
+    if args.file is None:
+        return args.text or ""
+    if args.file == "-":
+        return sys.stdin.read()
+    try:
+        return Path(args.file).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"作業の指示を読めない: {error}。直し方: --file に、UTF-8 のファイルのパスを渡す") from error
+
+
+def run_settings(args: Options, declared: RunSettings) -> RunSettings:
+    notify = declared.notify if args.notify is None else config.command_words(args.notify)
+    if notify is None:
+        raise ConfigError(
+            f"--notify のコマンドを読めない: {args.notify}。直し方: 空でないコマンドを渡し、引用符を閉じる"
+        )
+    return replace(
+        declared,
+        max_turns=args.max_turns or declared.max_turns,
+        max_budget_usd=args.max_budget_usd or declared.max_budget_usd,
+        timeout=args.timeout or declared.timeout,
+        notify=notify,
+        notify_always=args.notify_always or declared.notify_always,
+    )
+
+
+def run_job(root: Path, declared: RunSettings, args: Options) -> int:
+    settings = run_settings(args, declared)
+    job = agent_run.job(instruction(args), args.name)
+    log = run_report.default_log(root) if args.log is None else Path(args.log).resolve()
+    try:
+        log.open("a", encoding="utf-8").close()
+    except OSError as error:
+        raise ConfigError(f"記録のファイルに書けない: {error}。直し方: --log に、書ける場所のパスを渡す") from error
+    record = agent_run.run(root, job, settings, [sys.executable, "-P", "-X", "utf8", "-c", ENTRY])
+    place = f"記録: {log}"
+    try:
+        run_report.append(log, record)
+    except OSError as error:
+        place = f"記録に失敗した: {error}"
+        print(place, file=sys.stderr)
+    sent = agent_run.notify(root, record, settings)
+    if sent is not None and not sent[0]:
+        print(f"通知: {sent[1]}", file=sys.stderr)
+    if args.as_json:
+        print(json.dumps({**asdict(record), "notified": None if sent is None else sent[1]}, ensure_ascii=False))
+    else:
+        print("\n".join((run_report.render(record), *(() if sent is None else (f"通知: {sent[1]}",)), place)))
+    return 0 if record.ok else 1
+
+
+def report_runs(root: Path, args: Options) -> int:
+    now = datetime.datetime.now().astimezone()
+    try:
+        since = (
+            now - datetime.timedelta(days=args.days)
+            if args.since is None
+            else datetime.datetime.strptime(args.since, "%Y-%m-%d").astimezone()
+        )
+    except (ValueError, OverflowError) as error:
+        raise ConfigError(
+            f"集計の期間を読めない: {error}。直し方: --since 2026-01-31 か --days 7 の形で渡す"
+        ) from error
+    if args.log is not None and not Path(args.log).is_file():
+        raise ConfigError(f"記録のファイルが無い: {args.log}。直し方: mad run の --log に渡したパスを渡す")
+    log = run_report.default_log(root) if args.log is None else Path(args.log)
+    summary = run_report.aggregate(run_report.read(log), since, now)
+    print(json.dumps(asdict(summary), ensure_ascii=False) if args.as_json else run_report.render_summary(summary))
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     if needs_utf8(os.name, sys.flags.utf8_mode):
         return in_utf8(sys.argv[1:] if argv is None else argv)
@@ -444,7 +601,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
+        if args.command == "report":
+            return report_runs(root, args)
         loaded = config.load(root)
+        if args.command == "run":
+            return run_job(root, loaded.run, args)
         if args.command == "remote":
             declared = {found.name: found for found in loaded.remote}
             if args.name not in declared:

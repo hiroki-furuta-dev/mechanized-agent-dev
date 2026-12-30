@@ -17,6 +17,7 @@ from lab import (
     population,
     remote,
     stop,
+    unattended,
 )
 from lab.model import BYPASSED, WRONGLY_STOPPED, Scenario
 from lab.repo import TEMPLATE_ROOT
@@ -52,6 +53,7 @@ def by_name(name: str) -> Scenario:
             *csharp.SCENARIOS,
             *remote.SCENARIOS,
             *adapters.SCENARIOS,
+            *unattended.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -1635,6 +1637,94 @@ CANARIES = (
         '{"decision": "block", ',
         by_name("Antigravity: コメントを残して終わろうとする"),
         BYPASSED,
+    ),
+    Canary(
+        "無人の実行の後の検査を見ない",
+        "agent_run.py",
+        "    if not checked.ok:",
+        "    if False:",
+        by_name("無人: コメントを残して commit する作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行の報告から、止まった場所を落とす",
+        "run_report.py",
+        'f"止まった場所: {record.stopped_at}", ',
+        "",
+        by_name("無人: 型の誤りを残して commit する作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行の異常終了を見ない",
+        "agent_run.py",
+        "    if ended.code != 0 or stream.failed:",
+        "    if False:",
+        by_name("無人: エージェントが異常終了する作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行の費用の超過を見ない",
+        "agent_run.py",
+        '    if stream.kind == "error_max_budget_usd" or over:',
+        "    if False:",
+        by_name("無人: 費用の上限を超える作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行を、汚れた作業ツリーで始める",
+        "agent_run.py",
+        "    if problem is not None:",
+        "    if False:",
+        by_name("無人: commit していない変更がある作業ツリーで始める"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行で、変更が無いことを見ない",
+        "agent_run.py",
+        "    if not changed:",
+        "    if False:",
+        by_name("無人: 何も変えずに終わる作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行で、未解決の記録を見ない",
+        "agent_run.py",
+        "    if unresolved:",
+        "    if False:",
+        by_name("無人: 検証の係の指摘を未解決のまま残す作業"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行の失敗を通知しない",
+        "agent_run.py",
+        "    if not settings.notify or (",
+        "    if True or (",
+        by_name("無人: 失敗した回を通知する"),
+        BYPASSED,
+    ),
+    Canary(
+        "無人の実行の合格も通知する",
+        "agent_run.py",
+        "(record.ok and not settings.notify_always)",
+        "False",
+        by_name("無人: 合格した回は通知しない"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "無人の実行の集計で、不合格も合格に数える",
+        "run_report.py",
+        "        passed=len(kept) - len(failed),",
+        "        passed=len(kept),",
+        by_name("無人: 3回の記録を集計する"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "無人の実行の集計で、読めない行を黙って捨てる",
+        "run_report.py",
+        "    if summary.broken_lines:",
+        "    if False:",
+        by_name("無人: 3回の記録を集計する"),
+        WRONGLY_STOPPED,
     ),
 )
 

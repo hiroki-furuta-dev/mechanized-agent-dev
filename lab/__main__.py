@@ -23,6 +23,7 @@ from lab import (
     remote,
     runner,
     stop,
+    unattended,
 )
 from lab.repo import TEMPLATE_ROOT
 from mechanized_agent_dev import agents
@@ -80,6 +81,7 @@ def main() -> int:
         *csharp.SCENARIOS,
         *remote.SCENARIOS,
         *adapters.SCENARIOS,
+        *unattended.SCENARIOS,
         *agent.scenarios(args.agent),
     )
     chosen = [

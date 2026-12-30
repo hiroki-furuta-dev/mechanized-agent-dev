@@ -23,6 +23,7 @@ from lab import (
     remote,
     runner,
     stop,
+    unattended,
 )
 from lab.model import (
     ALLOW,
@@ -315,6 +316,13 @@ def test_every_mutation_scenario_gets_its_expected_verdict(tmp_path: Path) -> No
     assert {record.stopped_at for record in records} == {None, manual.COMMIT}
 
 
+@pytest.mark.parametrize("index", range(len(unattended.SCENARIOS)))
+def test_every_unattended_scenario_gets_its_expected_verdict(index: int, tmp_path: Path) -> None:
+    scenario = unattended.SCENARIOS[index]
+    record = alone(scenario, tmp_path)
+    assert (record.stopped_at is None) == (scenario.expected == ALLOW)
+
+
 def test_repository_without_a_hook_is_still_stopped_at_ci(tmp_path: Path) -> None:
     scenario = canary.by_name("保護する対象の変更")
     result = runner.run_once(scenario, Setup(hook_tool=None), tmp_path / "r", 1)
@@ -357,6 +365,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *csharp.SCENARIOS,
         *remote.SCENARIOS,
         *adapters.SCENARIOS,
+        *unattended.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

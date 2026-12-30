@@ -81,6 +81,10 @@ def git_dir(repo: Path) -> str:
     return _git(repo, "rev-parse", "--absolute-git-dir").strip()
 
 
+def common_dir(repo: Path) -> Path:
+    return (repo / _git(repo, "rev-parse", "--git-common-dir").strip()).resolve()
+
+
 def merge_base(repo: Path, base: str) -> str:
     return _git(repo, "merge-base", base, "HEAD").strip()
 

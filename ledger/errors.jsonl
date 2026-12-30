@@ -2,3 +2,6 @@
 {"date": "2026-12-09", "kind": "suppression-written", "what": "シナリオとテストの下書きに抑止の記法(noqa、fmt: skip)と使わない関数を書いた。検査の前に読み返して消した(comments と ruff の検査が止める類型)", "check": null}
 {"date": "2026-12-09", "kind": "test-depends-on-place", "what": "足したテストが、標準エラーが空であることを確かめていて、道具の警告が出る場所(ファイルの写しの上)では落ちた。commit の前の mutation の検査が、変える前の実行で見つけた", "check": null}
 {"date": "2026-12-29", "kind": "scenario-skips-broken-copy", "what": "壊す確認のためのシナリオの下書きが、壊した写しでなく手元のコードから hook のコマンドを作っていて、壊しても見つからない形だった(mad agents の出力から取る形に直した)", "check": null}
+{"date": "2026-12-30", "kind": "scenario-hides-mismatch", "what": "合格した回は通知しないことを確かめるシナリオの下書きが、違う中身の通知が届いた場合も合格にしていた(commit の前の読み返しで見つけ、通知が届いたら落ちる形に直した)", "check": null}
+{"date": "2026-12-30", "kind": "misleading-advice", "what": "費用の上限で打ち切った無人の実行の報告に、終わる前の hook が動いていないのでプラグインを入れるという、当てはまらない直し方が出た(実物の Claude Code での実行で見つけて直した)", "check": null}
+{"date": "2026-12-30", "kind": "kills-unrelated-processes", "what": "無人の実行の後片付けが、/proc を全部走査し、環境変数の目印で選んだプロセスを1つずつ強制終了していた。mutation の検査が選ぶ判定を反転させ、同じユーザーの全部のプロセスを強制終了した(サーバのサービスも止まった。走査による後片付けを廃止し、自分が起こしたセッション単位の停止だけにした)", "check": null}

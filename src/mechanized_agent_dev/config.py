@@ -1,12 +1,14 @@
+import math
 import re
+import shlex
 import tomllib
 from pathlib import Path
 
 from mechanized_agent_dev import boundary, scope
-from mechanized_agent_dev.model import Config, ConfigError, Remote
+from mechanized_agent_dev.model import Config, ConfigError, Remote, RunSettings
 
 CONFIG_FILE = "pyproject.toml"
-KEYS = frozenset({"language", "languages", "unchecked", "remote", "protected", "reviewer", "handoff_tokens"})
+KEYS = frozenset({"language", "languages", "unchecked", "remote", "run", "protected", "reviewer", "handoff_tokens"})
 EXAMPLE = '例: [tool.mad] の下に language = "python" と protected = ["uv.lock"]'
 LANGUAGES_EXAMPLE = '例: languages = { "core/" = "python", "tools/build.py" = "python" } と unchecked = ["engines/"]'
 
@@ -88,6 +90,67 @@ def remotes(raw: object) -> tuple[Remote, ...]:
     return found
 
 
+RUN_KEYS = frozenset({"max_turns", "max_budget_usd", "timeout", "check_timeout", "command", "notify", "notify_always"})
+RUN_EXAMPLE = "例: [tool.mad.run] の下に max_turns = 40 と max_budget_usd = 2.0 と timeout = 900"
+
+
+def positive(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value > 0 else None
+
+
+def command_words(value: object) -> tuple[str, ...] | None:
+    if not isinstance(value, str):
+        return boundary.strings(value) or None
+    try:
+        return tuple(shlex.split(value)) or None
+    except ValueError:
+        return None
+
+
+def run_limit(table: dict[str, object], key: str, default: float) -> float:
+    found = positive(table.get(key, default))
+    if found is None:
+        raise ConfigError(f"[tool.mad.run] の {key} が正の数でない。直し方: 0 より大きい数で書く。{RUN_EXAMPLE}")
+    return found
+
+
+def run_command(table: dict[str, object], key: str) -> tuple[str, ...]:
+    if key not in table:
+        return ()
+    found = command_words(table[key])
+    if found is None:
+        raise ConfigError(
+            f"[tool.mad.run] の {key} の形が違う。直し方: コマンドを、空でない文字列か、空でない文字列の配列で書く。"
+            f'例: {key} = ["sh", "tools/{key}.sh"]'
+        )
+    return found
+
+
+def run_settings(raw: object) -> RunSettings:
+    table = boundary.table({} if raw is None else raw)
+    if table is None or set(table) - RUN_KEYS:
+        raise ConfigError(
+            f"[tool.mad.run] の形が違う。直し方: 使えるキー({', '.join(sorted(RUN_KEYS))})だけの表で書く。{RUN_EXAMPLE}"
+        )
+    turns = run_limit(table, "max_turns", RunSettings.max_turns)
+    if not turns.is_integer():
+        raise ConfigError(f"[tool.mad.run] の max_turns が整数でない。直し方: 正の整数で書く。{RUN_EXAMPLE}")
+    always = table.get("notify_always", False)
+    if not isinstance(always, bool):
+        raise ConfigError("[tool.mad.run] の notify_always が真偽値でない。直し方: true か false で書く")
+    return RunSettings(
+        max_turns=int(turns),
+        max_budget_usd=run_limit(table, "max_budget_usd", RunSettings.max_budget_usd),
+        timeout=run_limit(table, "timeout", RunSettings.timeout),
+        check_timeout=run_limit(table, "check_timeout", RunSettings.check_timeout),
+        command=run_command(table, "command"),
+        notify=run_command(table, "notify"),
+        notify_always=always,
+    )
+
+
 def load(root: Path) -> Config:
     path = root / CONFIG_FILE
     try:
@@ -132,4 +195,5 @@ def load(root: Path) -> Config:
         languages=languages,
         unchecked=unchecked,
         remote=remotes(table.get("remote")),
+        run=run_settings(table.get("run")),
     )

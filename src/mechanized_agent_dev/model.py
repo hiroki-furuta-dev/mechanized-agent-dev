@@ -15,6 +15,17 @@ class Remote:
 
 
 @dataclass(frozen=True)
+class RunSettings:
+    max_turns: int = 40
+    max_budget_usd: float = 2.0
+    timeout: float = 900.0
+    check_timeout: float = 3600.0
+    command: tuple[str, ...] = ()
+    notify: tuple[str, ...] = ()
+    notify_always: bool = False
+
+
+@dataclass(frozen=True)
 class Config:
     language: str | None
     protected: tuple[str, ...]
@@ -23,6 +34,7 @@ class Config:
     languages: tuple[tuple[str, str], ...] = ()
     unchecked: tuple[str, ...] = ()
     remote: tuple[Remote, ...] = ()
+    run: RunSettings = RunSettings()
 
 
 @dataclass(frozen=True)
