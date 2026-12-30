@@ -172,7 +172,9 @@ def parser() -> argparse.ArgumentParser:
         description="run: pyproject.toml の [tool.mad.remote.<NAME>] に書いた検査を、この機械で実行する。"
         "入力の場所(inputs)の中身のハッシュ、合否、件数を結果のファイル(result)に書く。"
         "commit していない変更があるときは実行しない。書いた結果を commit すると、mad check の remote の検査が、"
-        "結果が合格で、入力が結果を記録したときから変わっていないことを確かめる",
+        "結果が合格で、入力が結果を記録したときから変わっていないことを確かめる。"
+        "手元のテストでは確かめられないファイルは、同じ表に mutation = [ファイル…] と書いて、この検査に任せる"
+        "(inputs の中のファイルだけ。手元のテストが1か所でも落としたファイルは任せない)",
     )
     distant.add_argument("action", choices=("run",))
     distant.add_argument("name", metavar="NAME", help="[tool.mad.remote] に書いた検査の名前")

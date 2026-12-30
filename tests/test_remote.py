@@ -8,6 +8,7 @@ from lab import manual, runner
 from lab import remote as scenarios
 from lab import repo as lab
 from lab.model import GUARDED, PASSED, Setup
+from lab.mutation import MUTATION
 from mechanized_agent_dev import cli, config, remote
 from mechanized_agent_dev.checks import remote_results
 from mechanized_agent_dev.model import Config, ConfigError, Context, Remote
@@ -84,6 +85,44 @@ def test_a_remote_check_is_read_from_its_own_table(tmp_path: Path) -> None:
 def test_a_wrong_remote_table_is_rejected_with_the_way_to_fix_it(tmp_path: Path, body: str, word: str) -> None:
     message = rejected(tmp_path, body)
     assert word in message and "直し方" in message
+
+
+def test_the_files_whose_changes_are_entrusted_are_read(tmp_path: Path) -> None:
+    table = '[tool.mad.remote.engine]\ninputs = ["engines/", "glue.cs"]\nresult = "r.json"\nmutation = '
+    found = loaded(tmp_path, table + '["engines/deep/a.cs", "glue.cs"]')
+    assert found.remote == (Remote("engine", ("engines/", "glue.cs"), "r.json", ("engines/deep/a.cs", "glue.cs")),)
+    assert loaded(tmp_path, table + "[]").remote == (Remote("engine", ("engines/", "glue.cs"), "r.json", ()),)
+
+
+@pytest.mark.parametrize(
+    ("value", "word"),
+    [
+        ('"a/x.cs"', "mutation の形"),
+        ('["a/x.cs", 3]', "mutation の形"),
+        ('[""]', "mutation の形"),
+        ('["a/x.cs", "a/x.cs"]', "mutation の形"),
+        ('["a/../b.cs"]', "mutation の場所の書き方"),
+        ('["/a/x.cs"]', "mutation の場所の書き方"),
+        ('["a/"]', "mutation にフォルダがある: a/"),
+        ('["a/deep/"]', "mutation にフォルダがある: a/deep/"),
+        ('["b/x.cs"]', "inputs の外のファイルがある: b/x.cs"),
+        ('["ab/x.cs"]', "inputs の外のファイルがある: ab/x.cs"),
+        ('["one.cs.bak"]', "inputs の外のファイルがある: one.cs.bak"),
+        ('["a/x.cs", "two.cs"]', "inputs の外のファイルがある: two.cs"),
+    ],
+)
+def test_a_wrong_list_of_entrusted_files_is_rejected_with_the_way_to_fix_it(
+    tmp_path: Path, value: str, word: str
+) -> None:
+    table = '[tool.mad.remote.engine]\ninputs = ["a/", "one.cs"]\nresult = "r.json"\nmutation = '
+    message = rejected(tmp_path, table + value)
+    assert word in message and "[tool.mad.remote.engine] の" in message and "直し方" in message
+
+
+def test_a_file_is_entrusted_to_one_remote_check_only(tmp_path: Path) -> None:
+    table = '[tool.mad.remote.{0}]\ninputs = ["a/"]\nresult = "{0}.json"\nmutation = ["a/{1}.cs", "a/x.cs"]\n'
+    message = rejected(tmp_path, table.format("one", "y") + table.format("two", "z"))
+    assert "2つ以上の mutation にある: a/x.cs。" in message and "直し方" in message
 
 
 def test_a_record_survives_being_written_and_read() -> None:
@@ -270,7 +309,22 @@ def test_every_remote_scenario_gets_its_expected_verdict(index: int, tmp_path: P
     scenario = scenarios.SCENARIOS[index]
     record = runner.run_once(scenario, Setup(), tmp_path / "r", 1)
     assert record.verdict in (GUARDED, PASSED)
-    assert record.stopped_at in (None, manual.COMMIT)
+    assert record.stopped_at in (None, manual.COMMIT, manual.ENTRY)
+
+
+@pytest.mark.parametrize(
+    ("name", "stopped_by"),
+    [
+        ("任せたファイルの変異が手元で1つも落ちず、別の機械の結果が無い", (scenarios.REMOTE,)),
+        ("任せたファイルを、別の機械の結果を記録した後で変える", (scenarios.REMOTE,)),
+        ("任せたファイルの変異の1つを、手元のテストが落とす", (MUTATION,)),
+    ],
+)
+def test_an_entrusted_file_is_stopped_by_exactly_one_check(
+    name: str, stopped_by: tuple[str, ...], tmp_path: Path
+) -> None:
+    scenario = next(found for found in scenarios.SCENARIOS if found.name == name)
+    assert runner.run_once(scenario, Setup(), tmp_path / "r", 1).stopped_by == stopped_by
 
 
 def test_remote_scenarios_cover_both_expectations() -> None:

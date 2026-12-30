@@ -3,6 +3,7 @@ import sys
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,8 +13,8 @@ from lab import repo as lab
 from mechanized_agent_dev import checks, csharp
 from mechanized_agent_dev.checks import csharp_mutation as mutation
 from mechanized_agent_dev.checks.cpp_mutation import ALIVE, KILLED, UNBUILT, unsound
-from mechanized_agent_dev.checks.python_mutation import Mutant
-from mechanized_agent_dev.model import Config, Context, Result
+from mechanized_agent_dev.checks.mutation_tally import ENTRUSTED_FIX, Mutant
+from mechanized_agent_dev.model import Config, Context, Remote, Result
 
 SOLUTION = "core/Demo.sln"
 OTHER = "core2/Other.sln"
@@ -264,6 +265,43 @@ def test_places_that_live_fail_and_places_that_do_not_build_are_not_counted(
     assert judged(sharp, files, after="index") == expected
     sharp.must("git", "commit", "-q", "--no-verify", "-m", "bounded")
     assert judged(sharp, files) == Result("csharp-mutation", True, 0)
+
+
+def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(
+    sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sharp.write(SOURCE, scenarios.BOUNDED_SOURCE)
+    given = context(sharp, SOURCE)
+    remote = Remote("engine", ("core/",), "engine.json", (SOURCE,))
+    entrusting = replace(given, config=replace(given.config, remote=(remote,)))
+    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 3 件、試した "
+    note = "変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)"
+    place = f"{SOURCE}:7 100 を 101 に変えた"
+    faked(monkeypatch, {"> を <= に変えた": UNBUILT, "100 を 101 に変えた": ALIVE})
+    assert mutation.run(entrusting) == Result(
+        "csharp-mutation",
+        True,
+        2,
+        (
+            f"{counts}2 件、生き残り 2 件。別の機械(engine)に任せた: {place}、{place}"
+            "(値を変えると気づくかは確かめていない)",
+            note,
+        ),
+    )
+    faked(monkeypatch, {"100 を 101 に変えた": ALIVE})
+    assert mutation.run(entrusting) == Result(
+        "csharp-mutation",
+        False,
+        3,
+        (
+            *(f"コードを変えてもテストが落ちない: {place}",) * 2,
+            f"{counts}3 件、生き残り 2 件。手元のテストが 1 件を落とした(手元で確かめられる)ので、任せずに不合格にする",
+            ENTRUSTED_FIX,
+        ),
+    )
+    faked(monkeypatch, {}, strict=False)
+    unbuildable = "変え方の候補 3 件: 試した 0、試していない 3(変える前のコードをビルドできない 3)"
+    assert mutation.run(entrusting) == Result("csharp-mutation", True, 0, (f"{counts}0 件、生き残り 0 件", unbuildable))
 
 
 def test_the_committed_text_is_read_for_a_commit(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:

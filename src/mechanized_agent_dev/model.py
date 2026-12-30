@@ -12,6 +12,7 @@ class Remote:
     name: str
     inputs: tuple[str, ...]
     result: str
+    mutation: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
