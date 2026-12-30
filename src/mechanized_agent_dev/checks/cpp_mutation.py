@@ -5,8 +5,8 @@ from pathlib import Path, PurePosixPath
 from mechanized_agent_dev import cpp, gitio, scope, tools
 from mechanized_agent_dev.checks.cpp_comments import TOKEN
 from mechanized_agent_dev.checks.cpp_test_guards import is_test_file
-from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, tally
-from mechanized_agent_dev.checks.python_mutation import Mutant, changed_lines, chosen, scratch
+from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, Findings, Mutant, conclude, tally
+from mechanized_agent_dev.checks.python_mutation import changed_lines, chosen, scratch
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "cpp-mutation"
@@ -129,18 +129,18 @@ def inside(path: str, home: str) -> bool:
     return home == "." or path.startswith(f"{home}/")
 
 
-def survivors(directory: Path, home: str, picked: list[Mutant]) -> tuple[int, list[Mutant]] | None:
+def survivors(directory: Path, home: str, picked: list[Mutant]) -> tuple[list[Mutant], list[Mutant]] | None:
     mine = [mutant for mutant in picked if inside(mutant.path, home)]
     if not mine or not (directory / home / cpp.PROJECT).is_file():
-        return 0, []
+        return [], []
     build = cpp.assemble(directory / home)
     sound, seconds = tests_pass(build.directory, SHORTEST * 6) if build.ok else (False, 0.0)
     if not sound:
         return None
     limit = max(SHORTEST, round(seconds * 3) + 5)
     outcomes = [(mutant, verdict(directory, home, build, mutant, limit)) for mutant in mine]
-    alive = [mutant for mutant, outcome in outcomes if outcome == ALIVE]
-    return sum(1 for _mutant, outcome in outcomes if outcome != UNBUILT), alive
+    killed = [mutant for mutant, outcome in outcomes if outcome == KILLED]
+    return killed, [mutant for mutant, outcome in outcomes if outcome == ALIVE]
 
 
 def run(context: Context) -> Result:
@@ -151,7 +151,7 @@ def run(context: Context) -> Result:
         return Result(NAME, True, 0)
     before = context.before_ref if gitio.has_ref(root, context.before_ref) else tools.EMPTY_TREE
     after = "HEAD" if context.after == "head" else None
-    tried, judged, alive = 0, 0, list[Mutant]()
+    judged, killed, alive = 0, list[Mutant](), list[Mutant]()
     with scratch(root, after) as directory:
         if directory is None:
             return Result(NAME, True, 0)
@@ -168,13 +168,11 @@ def run(context: Context) -> Result:
                 continue
             seen = survivors(directory, home, picked)
             if seen is None:
-                return Result(NAME, False, tried, (unsound("ctest"),))
+                return Result(NAME, False, len(killed) + len(alive), (unsound("ctest"),))
             judged += mine
-            tried += seen[0]
+            killed.extend(seen[0])
             alive.extend(seen[1])
+    tried = len(killed) + len(alive)
     reasons = ((REFUSED, judged - tried), (UNBUILDABLE, len(picked) - judged))
     notes = tally(len(found), len(picked), len(picked), reasons, None)
-    if not alive:
-        return Result(NAME, True, tried, notes)
-    messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)
-    return Result(NAME, False, tried, (*messages, *notes, FIX))
+    return conclude(context, NAME, tried, Findings(sources, found, killed, alive), notes, FIX)

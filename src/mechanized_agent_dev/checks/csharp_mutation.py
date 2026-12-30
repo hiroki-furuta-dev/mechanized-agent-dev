@@ -18,8 +18,8 @@ from mechanized_agent_dev.checks.cpp_mutation import (
 )
 from mechanized_agent_dev.checks.csharp_comments import TOKEN
 from mechanized_agent_dev.checks.csharp_test_guards import is_test_file
-from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, tally
-from mechanized_agent_dev.checks.python_mutation import Mutant, changed_lines, chosen, scratch
+from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, Findings, Mutant, conclude, tally
+from mechanized_agent_dev.checks.python_mutation import changed_lines, chosen, scratch
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "csharp-mutation"
@@ -138,19 +138,17 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
     picked = chosen(found, LIMIT)
     targets = [target for target in csharp.targets(context) if (directory / target).is_file()]
     if not picked or not targets or not all(csharp.build(context, target).ok for target in targets):
-        return Result(NAME, True, 0, tally(len(found), len(picked), len(picked), ((UNBUILDABLE, len(picked)),), None))
+        notes = tally(len(found), len(picked), len(picked), ((UNBUILDABLE, len(picked)),), None)
+        return conclude(context, NAME, 0, Findings(sources, found, [], []), notes, FIX)
     trials = prepared(directory, targets)
     if trials is None:
         return Result(NAME, False, 0, (unsound("dotnet-test"),))
     outcomes = [(mutant, verdict(directory, trials, mutant)) for mutant in picked]
-    tried = sum(1 for _mutant, seen in outcomes if seen != UNBUILT)
-    messages = tuple(
-        f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}"
-        for mutant, seen in outcomes
-        if seen == ALIVE
-    )
+    killed = [mutant for mutant, seen in outcomes if seen == KILLED]
+    alive = [mutant for mutant, seen in outcomes if seen == ALIVE]
+    tried = len(killed) + len(alive)
     notes = tally(len(found), len(picked), len(picked), ((REFUSED, len(picked) - tried),), None)
-    return Result(NAME, False, tried, (*messages, *notes, FIX)) if messages else Result(NAME, True, tried, notes)
+    return conclude(context, NAME, tried, Findings(sources, found, killed, alive), notes, FIX)
 
 
 def run(context: Context) -> Result:

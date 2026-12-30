@@ -1,6 +1,7 @@
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -9,8 +10,8 @@ from lab import cpp as scenarios
 from lab import repo as lab
 from mechanized_agent_dev import checks, cpp
 from mechanized_agent_dev.checks import cpp_mutation as mutation
-from mechanized_agent_dev.checks.python_mutation import Mutant
-from mechanized_agent_dev.model import Config, Context, Result
+from mechanized_agent_dev.checks.mutation_tally import ENTRUSTED_FIX, Mutant
+from mechanized_agent_dev.model import Config, Context, Remote, Result
 
 HEADER = "native/src/scale.hpp"
 SOURCE = "native/src/scale.cpp"
@@ -131,6 +132,39 @@ def test_a_place_the_tests_do_not_pin_fails_with_its_line(native: lab.Repo) -> N
     assert judged(native, {SOURCE: again}) == (True, 5, ())
 
 
+def entrusting(repo: lab.Repo) -> Result:
+    given = context(repo, HEADER, SOURCE, TEST)
+    remote = Remote("engine", ("native/",), "engine.json", (SOURCE,))
+    return mutation.run(replace(given, config=replace(given.config, remote=(remote,))))
+
+
+def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(native: lab.Repo) -> None:
+    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 3 件、試した 3 件、生き残り "
+    place = f"{SOURCE}:5 100 を 101 に変えた"
+    called = scenarios.TEST.replace("return twice(4)", "bounded(5);\n    return twice(4)")
+    assert judged(native, {**BOUNDED, TEST: called})[:2] == (False, 3)
+    assert entrusting(native) == Result(
+        mutation.NAME,
+        True,
+        3,
+        (
+            f"{counts}3 件。別の機械(engine)に任せた: {SOURCE}:5 > を <= に変えた、{place}、{place}"
+            "(値を変えると気づくかは確かめていない)",
+        ),
+    )
+    native.write(TEST, scenarios.BOUNDED_LOW_TEST)
+    assert entrusting(native) == Result(
+        mutation.NAME,
+        False,
+        3,
+        (
+            *(f"コードを変えてもテストが落ちない: {place}",) * 2,
+            f"{counts}2 件。手元のテストが 1 件を落とした(手元で確かめられる)ので、任せずに不合格にする",
+            ENTRUSTED_FIX,
+        ),
+    )
+
+
 def test_places_that_do_not_build_when_changed_are_not_counted(native: lab.Repo) -> None:
     source = scenarios.SOURCE + "\nstatic_assert(2 == 2);\nint three() { return 3; }\n"
     header = scenarios.HEADER + "int three();\n"
@@ -208,9 +242,9 @@ def test_only_projects_that_hold_mutants_and_build_are_examined(
         built.append(home)
         return cpp.Build(found.root, home == ".", ())
 
-    def survivors(_directory: Path, home: str, _picked: list[Mutant]) -> tuple[int, list[Mutant]]:
+    def survivors(_directory: Path, home: str, picked: list[Mutant]) -> tuple[list[Mutant], list[Mutant]]:
         asked.append(home)
-        return 2, []
+        return picked[:2], []
 
     monkeypatch.setattr(cpp, "projects", projects)
     monkeypatch.setattr(cpp, "build", build)
@@ -228,8 +262,8 @@ def test_places_over_the_limit_are_counted_with_the_places_tried(
     def build(found: Context, _home: str) -> cpp.Build:
         return cpp.Build(found.root, True, ())
 
-    def survivors(_directory: Path, _home: str, picked: list[Mutant]) -> tuple[int, list[Mutant]]:
-        return 9, picked[:1]
+    def survivors(_directory: Path, _home: str, picked: list[Mutant]) -> tuple[list[Mutant], list[Mutant]]:
+        return picked[1:9], picked[:1]
 
     monkeypatch.setattr(cpp, "build", build)
     monkeypatch.setattr(mutation, "survivors", survivors)
@@ -329,19 +363,19 @@ def test_a_project_is_examined_only_when_it_holds_mutants_and_its_tests_pass(
     monkeypatch.setattr(cpp, "assemble", assemble)
     monkeypatch.setattr(mutation, "tests_pass", tests_pass)
     monkeypatch.setattr(mutation, "verdict", verdict)
-    assert mutation.survivors(tmp_path, "native", [one, two, far]) == (0, [])
+    assert mutation.survivors(tmp_path, "native", [one, two, far]) == ([], [])
     assert assembled == []
     (tmp_path / "native" / cpp.PROJECT).write_text("", encoding="utf-8")
-    assert mutation.survivors(tmp_path, "native", [far]) == (0, []) and assembled == []
-    assert mutation.survivors(tmp_path, "native", [one, two, far]) == (1, [one])
+    assert mutation.survivors(tmp_path, "native", [far]) == ([], []) and assembled == []
+    assert mutation.survivors(tmp_path, "native", [one, two, far]) == ([], [one])
     assert assembled == [tmp_path / "native"] and limits == [60]
     assert judged_with == [("native/a.cpp", 27), ("native/b.cpp", 27)]
     outcomes.update({"native/a.cpp": mutation.KILLED, "native/b.cpp": mutation.KILLED})
     state["seconds"] = 0.2
-    assert mutation.survivors(tmp_path, "native", [one, two]) == (2, [])
+    assert mutation.survivors(tmp_path, "native", [one, two]) == ([one, two], [])
     assert judged_with[-1] == ("native/b.cpp", 10)
     state["seconds"] = 2.0
-    assert mutation.survivors(tmp_path, "native", [one]) == (1, []) and judged_with[-1] == ("native/a.cpp", 11)
+    assert mutation.survivors(tmp_path, "native", [one]) == ([one], []) and judged_with[-1] == ("native/a.cpp", 11)
     state["sound"] = False
     assert mutation.survivors(tmp_path, "native", [one]) is None and len(judged_with) == 5
     state.update({"sound": True, "built": False})

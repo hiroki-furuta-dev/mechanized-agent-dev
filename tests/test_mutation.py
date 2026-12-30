@@ -11,7 +11,8 @@ from lab import manual, mutation
 from lab import repo as lab
 from mechanized_agent_dev import gitio, tools
 from mechanized_agent_dev.checks import mutation_tally, python_mutation, python_tests
-from mechanized_agent_dev.checks.python_mutation import Mutant, Trial
+from mechanized_agent_dev.checks.mutation_tally import Mutant
+from mechanized_agent_dev.checks.python_mutation import Trial
 from mechanized_agent_dev.model import Config, Context, Part, Result
 
 EVERY_KIND = """\

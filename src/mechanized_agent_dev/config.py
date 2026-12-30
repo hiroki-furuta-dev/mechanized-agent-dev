@@ -45,8 +45,35 @@ def places(
 
 
 REMOTE_KEYS = frozenset({"inputs", "result"})
+REMOTE_OPTIONAL = frozenset({"mutation"})
 REMOTE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 REMOTE_EXAMPLE = '例: [tool.mad.remote.engine] の下に inputs = ["engines/"] と result = "results/engine.json"'
+ENTRUST_EXAMPLE = '例: inputs = ["engines/"] と mutation = ["engines/glue.cs"]'
+
+
+def entrusted(where: str, raw: object, inputs: tuple[str, ...]) -> tuple[str, ...]:
+    files = boundary.strings([] if raw is None else raw)
+    if files is None or len(set(files)) != len(files):
+        raise ConfigError(
+            f"{where} の mutation の形が違う。"
+            f"直し方: 手元のテストでは確かめられないファイルを、重ならない文字列の配列で書く。{ENTRUST_EXAMPLE}"
+        )
+    for path in files:
+        problem = scope.entry_problem(path)
+        if problem is not None:
+            raise ConfigError(f"{where} の mutation の{problem}")
+        if path.endswith("/"):
+            raise ConfigError(
+                f"{where} の mutation にフォルダがある: {path}。"
+                f"直し方: 任せるファイルを1つずつ書く(フォルダは書けない)。{ENTRUST_EXAMPLE}"
+            )
+        if not any(scope.covers(entry, path) for entry in inputs):
+            raise ConfigError(
+                f"{where} の mutation に、inputs の外のファイルがある: {path}。"
+                "直し方: そのファイルを inputs に足すか、mutation から消す"
+                f"(inputs の外だと、ファイルを変えても別の機械の結果が古くならない)。{ENTRUST_EXAMPLE}"
+            )
+    return files
 
 
 def remote_check(name: str, raw: object) -> Remote:
@@ -56,8 +83,10 @@ def remote_check(name: str, raw: object) -> Remote:
         raise ConfigError(
             f"{where} の名前の書き方が違う。直し方: 英小文字と数字をハイフンでつないで書く。{REMOTE_EXAMPLE}"
         )
-    if table is None or frozenset(table) != REMOTE_KEYS:
-        raise ConfigError(f"{where} の形が違う。直し方: inputs と result の2つだけを書く。{REMOTE_EXAMPLE}")
+    if table is None or frozenset(table) - REMOTE_OPTIONAL != REMOTE_KEYS:
+        raise ConfigError(
+            f"{where} の形が違う。直し方: inputs と result を書く。ほかに書けるのは mutation だけ。{REMOTE_EXAMPLE}"
+        )
     inputs, result = boundary.strings(table.get("inputs")), table.get("result")
     if not inputs or len(set(inputs)) != len(inputs):
         raise ConfigError(
@@ -74,7 +103,7 @@ def remote_check(name: str, raw: object) -> Remote:
             f"{where} の result が inputs の中にある: {result}。"
             "直し方: 結果のファイルは inputs の外に置く(中に置くと、結果を入れるたびに入力が変わり、結果が古くなる)"
         )
-    return Remote(name, inputs, result)
+    return Remote(name, inputs, result, entrusted(where, table.get("mutation"), inputs))
 
 
 def remotes(raw: object) -> tuple[Remote, ...]:
@@ -86,6 +115,13 @@ def remotes(raw: object) -> tuple[Remote, ...]:
     if len(set(results)) != len(results):
         raise ConfigError(
             "[tool.mad.remote] の中で、同じ result が2回使われている。直し方: 検査ごとに別の結果のファイルを書く"
+        )
+    files = [path for remote in found for path in remote.mutation]
+    repeated = sorted({path for path in files if files.count(path) > 1})
+    if repeated:
+        raise ConfigError(
+            f"[tool.mad.remote] の中で、同じファイルが2つ以上の mutation にある: {', '.join(repeated)}。"
+            "直し方: 1つのファイルは、任せる検査を1つ選んで、そこにだけ書く"
         )
     return found
 

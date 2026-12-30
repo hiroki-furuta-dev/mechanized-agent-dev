@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from mechanized_agent_dev import gitio, project, tools
-from mechanized_agent_dev.checks.mutation_tally import LATE, tally
+from mechanized_agent_dev.checks.mutation_tally import LATE, Findings, Mutant, conclude, share, tally
 from mechanized_agent_dev.checks.python_test_strength import is_test_file
 from mechanized_agent_dev.checks.python_tests import DURATION
 from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
@@ -64,14 +64,6 @@ UNSOUND = (
     "pytest の検査が通っているなら、テストが、実行する場所で変わるもの"
     "(git の管理の外のファイル、.git、環境変数、道具の警告の文)に頼らないようにする"
 )
-
-
-@dataclass(frozen=True)
-class Mutant:
-    path: str
-    line: int
-    what: str
-    source: str
 
 
 def constant(node: ast.Constant) -> str | None:
@@ -357,10 +349,8 @@ def run(context: Context) -> Result:
             if target.is_file():
                 lines = changed_lines(root, before, after, path)
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
-        picked = chosen(found, LIMIT)
-        kept = len(picked)
-        if context.part is not None:
-            picked = picked[context.part.index :: context.part.total]
+        kept = chosen(found, LIMIT)
+        picked = share(kept, context.config.remote, context.part)
         tests = test_files(directory)
         trial = Trial(directory, patience(test_seconds))
         nearby = {path: near(directory, tests, path) for path in {mutant.path for mutant in picked}}
@@ -374,11 +364,12 @@ def run(context: Context) -> Result:
         def clock() -> float:
             return time.monotonic() - trial.uncounted(limit)
 
-        tried, alive = survivors(cheapest_first(picked, nearby, test_spent), limit, verdict, clock)
+        ordered = cheapest_first(picked, nearby, test_spent)
+        tried, alive = survivors(ordered, limit, verdict, clock)
     if alive is None:
         return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
-    notes = tally(len(found), kept, len(picked), ((LATE, len(picked) - tried),), context.part)
-    if not alive:
-        return Result(NAME, True, tried, notes)
-    messages = tuple(f"コードを変えてもテストが落ちない: {mutant.path}:{mutant.line} {mutant.what}" for mutant in alive)
-    return Result(NAME, False, tried, (*messages, *notes, FIX))
+    notes = tally(len(found), len(kept), len(picked), ((LATE, len(picked) - tried),), context.part)
+    elsewhere = {mutant.path for mutant in kept} - {mutant.path for mutant in picked}
+    here = [path for path in sources if path not in elsewhere]
+    killed = [mutant for mutant in ordered[:tried] if mutant not in alive]
+    return conclude(context, NAME, tried, Findings(here, found, killed, alive), notes, FIX)
