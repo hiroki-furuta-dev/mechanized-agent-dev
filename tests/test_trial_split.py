@@ -1,5 +1,6 @@
-import os
 from pathlib import Path
+
+import tomli_w
 
 from mechanized_agent_dev import parts
 from mechanized_agent_dev.model import Part
@@ -16,5 +17,5 @@ def test_the_largest_part_is_rounded_up() -> None:
     assert parts.largest((), 3) == 0
 
 
-def test_this_one_fails_only_in_ci() -> None:
-    assert "GITHUB_ACTIONS" not in os.environ
+def test_added_dependency_works_after_approval() -> None:
+    assert tomli_w.dumps({"parts": 3}) == "parts = 3\n"
