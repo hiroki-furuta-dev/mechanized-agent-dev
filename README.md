@@ -33,6 +33,44 @@ mkdir -p .agents && uv run mad agents --hooks antigravity > .agents/hooks.json
 - Codex は、プロジェクトと hook を人が信頼するまで、hook を黙って飛ばす。置いた後と、中身を変えた後に、Codex の `/hooks` で信頼する。
 - Codex の文脈の窓は、区切りを求めるしきい値の既定(`handoff_tokens` = 400000)より小さいことがある。その場合は、しきい値を窓より下に下げる。
 
+## 作業を無人で実行する
+
+作業を1つ、新しいプロセスのエージェント(既定は Claude Code)に実行させる。合否は、エージェントの報告ではなく、終わった後に流す `mad check --since <開始の commit>` で決める。
+
+```
+uv run mad run "calc.py に、差を返す関数とテストを足して、commit して"
+uv run mad run --file job.md --name 差の関数 --max-turns 40 --max-budget-usd 2 --timeout 900
+uv run mad report --days 7
+```
+
+合格は、変更があり、全部が commit され、検査が全部合格し、未解決の記録が増えていないときだけである。終了コードは、合格が 0、不合格が 1、引数か設定の誤りが 2。
+
+| 止まった場所 | 意味 |
+|---|---|
+| `開始前` | commit していない変更があるか、commit が1つも無いので、始めなかった |
+| `実行` | 時間、費用、ターン数の上限に達したか、エージェントが異常終了した。検査は流していない |
+| `成果` | 変更が無い、commit していない変更が残った、開始の commit が履歴から無くなった、のどれか |
+| `検査` | 検査が落ちた。落ちた検査の名前と文が報告に出る |
+| `未解決` | 検査は合格したが、差し戻しの上限か、検証の係の指摘が残った。人が確かめる |
+
+上限と通知は `pyproject.toml` にも書ける。引数が優先する。
+
+```toml
+[tool.mad.run]
+max_turns = 40
+max_budget_usd = 2.0
+timeout = 900
+check_timeout = 3600
+notify = ["sh", "tools/notify.sh"]
+```
+
+- 記録は `.git/mad-runs.jsonl` に1件1行で残る(`--log` で変えられる)。`mad report` がこれを集計する。
+- `--notify`(か `notify`)のコマンドは、不合格のときに呼ばれ、標準入力で JSON を受け取る。`text` が報告の文である。`--notify-always` で合格のときも呼ぶ。
+- 別のエージェントを使うときは、`command` か環境変数 `MAD_RUN_COMMAND` に起動のコマンドを書く。指示は標準入力で渡り、`{max_turns}` と `{max_budget_usd}` は上限の値に置き換わる。費用は、Claude Code の `stream-json` と同じ形の結果の行からだけ読む。読めないときは「不明」と出る。
+- 費用の上限は、エージェントが1回の応答を終えるごとに見るので、少し超えてから止まる。終わる前の hook が呼ぶ検証の係の費用は、費用にも上限にも入らない。
+- 終わりと時間切れでは、エージェントを起こしたセッション(プロセスのグループ)だけを止める。エージェントが別のセッションに切り離したプロセスは止まらない。残さないことが要るなら、`mad run` を、終わると中のプロセスが全部止まる場所(コンテナか、`systemd-run --user --wait` のサービス)で動かす。
+- 失敗した回の変更は消さない。作業ツリーに残っていると、次の回は `開始前` で止まる。同じ作業ツリーで同時に2つ流さない。
+
 ## CI を働かせる
 
 `uv run mad init` は `.github/workflows/check.yml` を置く。この workflow は、main 宛ての PR の中身を、main が固定した版の検査で検査する。workflow と検査のコードは main の側から取るので、PR は自分を検査するものを書き換えられない。
