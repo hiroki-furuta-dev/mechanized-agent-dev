@@ -17,6 +17,7 @@ from mechanized_agent_dev.agent_run import Ended, Stream
 from mechanized_agent_dev.model import SYSTEMD, RunSettings
 
 APART = RunSettings(worktree=True)
+SOURCE = {"PYTHONPATH": str(Path(cli.__file__).parents[1])}
 PASSING = """\
 import json, os, pathlib, sys
 pathlib.Path(sys.argv[1]).write_text(json.dumps([os.getcwd(), sys.argv[2:]]))
@@ -166,7 +167,11 @@ def test_a_lock_that_cannot_be_used_does_not_let_the_run_start(tmp_path: Path, m
 
 def test_windows_locks_the_first_byte(tmp_path: Path) -> None:
     proc = subprocess.run(
-        [sys.executable, "-c", WINDOWS, str(tmp_path / "lock")], capture_output=True, text=True, check=False
+        [sys.executable, "-P", "-c", WINDOWS, str(tmp_path / "lock")],
+        env={**os.environ, **SOURCE},
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert proc.stdout == "[(True, 2, 1), (True, 0, 1), (True, 2, 1)] None True\n", proc.stderr
 
@@ -189,8 +194,8 @@ def test_the_lock_is_held_while_the_agent_works_and_let_go_after_a_timeout(
 ) -> None:
     script, seen = bare.path.parent / "holding.py", bare.path.parent / "seen"
     script.write_text(HOLDING, encoding="utf-8")
-    env = shell(bare, f"{sys.executable} {script} {seen}\nsleep 60\n")
-    late = driven(monkeypatch, bare, env, RunSettings(timeout=3))
+    env = {**SOURCE, **shell(bare, f"{sys.executable} -P {script} {seen}\nsleep 60\n")}
+    late = driven(monkeypatch, bare, env, RunSettings(timeout=5))
     assert late.stopped_at == agent_run.RUNNING and "別の mad run が実行中" in seen.read_text(encoding="utf-8")
     with locking.hold(bare.path / ".git" / locking.FILE) as problem:
         assert problem is None
@@ -339,8 +344,7 @@ def test_code_installed_from_the_original_tree_is_read_from_the_separate_tree(
 
 def test_a_terminated_run_cleans_up_before_it_ends(bare: lab.Repo) -> None:
     started = bare.path.parent / "started"
-    source = {"PYTHONPATH": str(Path(cli.__file__).parents[1])}
-    env = {**bare.env, **source, **shell(bare, f"touch {started}\nsleep 60\n")}
+    env = {**bare.env, **SOURCE, **shell(bare, f"touch {started}\nsleep 60\n")}
     words = [sys.executable, "-P", "-c", cli.ENTRY, "run", "x", "--worktree", "--branch", "side"]
     process = subprocess.Popen(words, cwd=bare.path, env=env, stdout=subprocess.DEVNULL)
     limit = time.monotonic() + 30
