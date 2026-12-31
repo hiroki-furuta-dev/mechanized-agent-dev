@@ -23,6 +23,7 @@ from lab import (
     mutation,
     population,
     remote,
+    review,
     runner,
     secrets,
     stop,
@@ -65,8 +66,7 @@ def main() -> int:
         "--agent",
         choices=tuple(agents.AGENTS),
         default=agents.CLAUDE,
-        help="エージェントを起動するシナリオで使うエージェント(既定 claude)。作れない機能のシナリオは「無い」と理由が表に出る。"
-        "antigravity は起動しない(表には「実行していない」と理由が出て、不合格になる)",
+        help="エージェントを起動するシナリオで使うエージェント(既定 claude)。作れない機能のシナリオは「無い」と理由が表に出る",
     )
     args = top.parse_args(namespace=Options())
     scenarios = (
@@ -88,6 +88,7 @@ def main() -> int:
         *secrets.SCENARIOS,
         *doctor.SCENARIOS,
         *glossary.SCENARIOS,
+        *review.SCENARIOS,
         *agent.scenarios(args.agent),
     )
     chosen = [

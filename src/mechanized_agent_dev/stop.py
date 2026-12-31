@@ -5,6 +5,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from importlib import resources
@@ -179,7 +180,13 @@ def ledger_part(root: Path, changed: tuple[str, ...]) -> str:
     return f"\n{LEDGER_HEADING}\n\n{(root / ledger.LEDGER_FILE).read_text(encoding='utf-8')}"
 
 
-def review(root: Path, diff: str, results: tuple[Result, ...], extra: str) -> tuple[str, str]:
+def review(
+    root: Path,
+    diff: str,
+    results: tuple[Result, ...],
+    extra: str,
+    asking: Callable[[Path, str], tuple[str, str]] = ask_reviewer,
+) -> tuple[str, str]:
     guide = (resources.files("mechanized_agent_dev") / "reviewer.prompt").read_text(encoding="utf-8")
     parts = chunks(diff)
     if parts is None:
@@ -187,7 +194,7 @@ def review(root: Path, diff: str, results: tuple[Result, ...], extra: str) -> tu
 
     def ask(number: int, part: str) -> tuple[str, str]:
         split = f"(差分は {len(parts)} 個に分けてある。これは {number} 個目)\n\n" if len(parts) > 1 else ""
-        return ask_reviewer(root, f"{guide}\n## 検査の結果\n\n{render(results)}\n{extra}\n## 差分\n\n{split}{part}\n")
+        return asking(root, f"{guide}\n## 検査の結果\n\n{render(results)}\n{extra}\n## 差分\n\n{split}{part}\n")
 
     with ThreadPoolExecutor(CHUNKS) as pool:
         answers = list(pool.map(ask, range(1, len(parts) + 1), parts))

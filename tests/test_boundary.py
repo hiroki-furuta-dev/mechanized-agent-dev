@@ -3,6 +3,7 @@ import pytest
 from mechanized_agent_dev.boundary import (
     DuplicateKey,
     items,
+    json_rows,
     json_unique,
     strings,
     table,
@@ -16,6 +17,10 @@ def test_json_unique_reports_duplicate_key() -> None:
 
 def test_json_unique_allows_same_key_in_separate_objects() -> None:
     assert json_unique('[{"a": 1}, {"a": 2}]') == [{"a": 1}, {"a": 2}]
+
+
+def test_json_rows_keeps_only_the_tables() -> None:
+    assert json_rows('WARNING\n{"a": 1}\n\n[1]\n{"b": 2}\n{"c"') == [{"a": 1}, {"b": 2}]
 
 
 def test_strings_preserves_order_as_tuple() -> None:
