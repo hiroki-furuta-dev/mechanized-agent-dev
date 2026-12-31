@@ -37,6 +37,29 @@ mkdir -p .agents && uv run mad agents --hooks antigravity > .agents/hooks.json
 
 `uv run mad doctor` が、設定、commit の前の検査、エージェントの hook を点検し、足りないものと直し方を出す。不合格があれば、終了コードは 1 になる。`--agent codex` のように、エージェントを1つ選べる。`--json` もある。hook が実際に呼ばれたかは分からないので、Claude Code と Codex では `/hooks` でも確かめる。
 
+## 用語をそろえる
+
+`docs/GLOSSARY.md` に語の表を置くと、`uv run mad check` が、識別子の中の「避ける語」を止め、代わりに使う正式名と定義を出す。ファイルが無ければ、この検査は何もしない。
+
+```
+| 語 | 定義 | 正式名 | 避ける語 | 例 | 反例 |
+| --- | --- | --- | --- | --- | --- |
+| 会員 | 登録を済ませ、注文できる人 | member | user, customer | 退会していない登録者 | 登録せずに見ている人 |
+```
+
+- `例` と `反例` の列は無くてもよい。`避ける語` は読点かカンマで区切り、無ければ `-` と書く。
+- 識別子を単語に分けて比べる。`user` を避けると、`user_id` と `UserRecord` は止まり、`refused` と `superuser` は止まらない。複数形の `users` は別の単語なので、避けるなら並べて書く。コメントと文字列は見ない。
+- 正式名の一部として現れた避ける語は止めない(`user_account` が正式名なら、`user` を避けても `user_account_id` は通る)。
+- `docs/GLOSSARY.md` の変更は、人の承認を待たずに通す(暫定承認)。代わりに、足した語、変わった語(前 → 後)、消した語のまとめを、`mad check` の出力と `mad run` の報告に毎回出す。
+
+```
+uv run mad glossary               # 語の一覧(正式名、定義、避ける語)
+uv run mad glossary --base main   # main と分かれてからの変更まとめ
+uv run mad glossary --since HEAD  # commit していない変更まとめ
+```
+
+どれも `--json` を付けられる。
+
 ## 作業を無人で実行する
 
 作業を1つ、新しいプロセスのエージェント(既定は Claude Code)に実行させる。合否は、エージェントの報告ではなく、終わった後に流す `mad check --since <開始の commit>` で決める。

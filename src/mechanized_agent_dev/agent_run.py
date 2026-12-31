@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, gitio, run_report, stop, tools
+from mechanized_agent_dev import boundary, gitio, glossary, run_report, stop, tools
 from mechanized_agent_dev.model import ConfigError, RunSettings
 from mechanized_agent_dev.run_report import Record, amount, whole
 
@@ -334,6 +334,12 @@ def judge(
     return Finding(checked=checked)
 
 
+def glossary_changes(root: Path, start: str, changed: Sequence[str]) -> tuple[str, ...]:
+    if glossary.FILE not in changed:
+        return ()
+    return glossary.summary(glossary.text_at(root, start), glossary.text_at(root, None))
+
+
 def notes(stream: Stream, standard: bool) -> tuple[str, ...]:
     return (
         *((NO_USAGE,) if stream.cost_usd is None else ()),
@@ -357,11 +363,12 @@ def run(root: Path, asked: Job, settings: RunSettings, checker: Sequence[str]) -
     ended = execute(arguments, root, env, asked.text, settings.timeout)
     stream = read(ended.out)
     stopped = trouble(ended, stream, settings, standard)
-    changed, unresolved, end = tuple[str, ...](), tuple[str, ...](), ""
+    changed, unresolved, wording, end = tuple[str, ...](), tuple[str, ...](), tuple[str, ...](), ""
     try:
         end = gitio.commit_of(root, "HEAD")
         unresolved = newly_unresolved(before, unresolved_text(root))
         changed = gitio.changed_against(root, start)
+        wording = glossary_changes(root, start, changed)
         found = (
             judge(root, start, changed, checker, env, settings.check_timeout, unresolved)
             if stopped is None
@@ -387,6 +394,7 @@ def run(root: Path, asked: Job, settings: RunSettings, checker: Sequence[str]) -
         tokens=stream.tokens,
         cost_usd=stream.cost_usd,
         said=stream.said.strip()[:SAID_LIMIT],
+        glossary=wording,
     )
 
 

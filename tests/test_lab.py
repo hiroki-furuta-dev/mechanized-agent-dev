@@ -12,6 +12,7 @@ from lab import (
     cpp,
     csharp,
     doctor,
+    glossary,
     handoff,
     hooks,
     install,
@@ -370,6 +371,7 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *unattended.SCENARIOS,
         *secrets.SCENARIOS,
         *doctor.SCENARIOS,
+        *glossary.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []

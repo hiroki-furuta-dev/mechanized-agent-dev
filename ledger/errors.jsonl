@@ -9,3 +9,5 @@
 {"date": "2026-12-31", "kind": "check-on-moving-tree", "what": "変更前の全検査を裏で流したまま同じ作業ツリーを書き換え、結果が使えなくなって止めた", "check": null}
 {"date": "2026-12-31", "kind": "scenario-setup-clash", "what": "別の機械で変異を試すシナリオの下書きが、実行の側で作り済みのブランチをもう一度作ろうとして失敗した(シナリオのテストが見つけ、作る行を消した)", "check": null}
 {"date": "2026-12-31", "kind": "partial-test-selection", "what": "変異の件数の出し方を変えた後、変えたファイルに関係するテストだけを流し、件数を見ているほかのテスト(tests/test_deadline.py)を合わせ忘れた。commit の前の全検査が見つけた", "check": null}
+{"date": "2026-12-31", "kind": "crash-on-empty-input", "what": "空の用語集を渡すと、表を探す処理が例外で落ちる形だった(行の組を作る式の長さが、0 行のときだけ合わない。単体テストが見つけた)", "check": null}
+{"date": "2026-12-31", "kind": "wrong-character-in-pattern", "what": "全角のカンマとセミコロンで区切るはずの正規表現に、半角の文字を2回書いていた(単体テストが見つけ、文字の番号で書く形に直した)", "check": null}

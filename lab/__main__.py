@@ -12,6 +12,7 @@ from lab import (
     cpp,
     csharp,
     doctor,
+    glossary,
     handoff,
     hooks,
     install,
@@ -86,6 +87,7 @@ def main() -> int:
         *unattended.SCENARIOS,
         *secrets.SCENARIOS,
         *doctor.SCENARIOS,
+        *glossary.SCENARIOS,
         *agent.scenarios(args.agent),
     )
     chosen = [

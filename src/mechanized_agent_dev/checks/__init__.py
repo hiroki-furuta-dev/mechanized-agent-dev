@@ -14,6 +14,7 @@ from mechanized_agent_dev.checks import (
     csharp_mutation,
     csharp_test_first,
     csharp_test_guards,
+    glossary,
     language_scope,
     ledger,
     lesson_format,
@@ -109,6 +110,7 @@ COMMON: dict[str, Check] = {
     language_scope.NAME: scope_check,
     remote_results.NAME: remote_results.run,
     secrets.NAME: secrets.run,
+    glossary.NAME: glossary.run,
 }
 
 EMPTY = (
