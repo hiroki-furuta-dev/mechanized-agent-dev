@@ -2017,7 +2017,7 @@ CANARIES = (
     Canary(
         "無人の実行の報告から、用語集の変更まとめを落とす",
         "agent_run.py",
-        "        glossary=settled.wording,",
+        "        glossary=outcome.wording,",
         "",
         by_name("用語: 無人の実行の報告に、用語集の変更まとめを載せる"),
         WRONGLY_STOPPED,
@@ -2050,7 +2050,7 @@ CANARIES = (
         "指摘を直さなかった無人の作業を不合格にする",
         "agent_run.py",
         "        if heard.moved:\n",
-        '        if not heard.moved:\n            settled = replace(settled, found=Finding(UNRESOLVED, "指摘が残った"))\n        else:\n',
+        '        if not heard.moved:\n            outcome = replace(outcome, found=Finding(UNRESOLVED, "指摘が残った"))\n        else:\n',
         by_name("別モデル: 無人の作業が、指摘を直さずに理由を報告する"),
         WRONGLY_STOPPED,
     ),
@@ -2081,8 +2081,8 @@ CANARIES = (
     Canary(
         "別モデルのレビューを受けられなかったことを黙る",
         "agent_run.py",
-        "        warnings=(*notes(total, standard), *heard.warnings, ",
-        "        warnings=(*notes(total, standard), ",
+        "        warnings=(*notes(total, work.standard), *heard.warnings, ",
+        "        warnings=(*notes(total, work.standard), ",
         by_name("別モデル: レビューを起動できなくても、検査の合格は変えずに注意に残す"),
         WRONGLY_STOPPED,
     ),
