@@ -8,7 +8,19 @@ from mechanized_agent_dev import boundary, scope
 from mechanized_agent_dev.model import Config, ConfigError, Remote, RunSettings
 
 CONFIG_FILE = "pyproject.toml"
-KEYS = frozenset({"language", "languages", "unchecked", "remote", "run", "protected", "reviewer", "handoff_tokens"})
+KEYS = frozenset(
+    {
+        "language",
+        "languages",
+        "unchecked",
+        "remote",
+        "run",
+        "protected",
+        "reviewer",
+        "handoff_tokens",
+        "handoff_ratio",
+    }
+)
 EXAMPLE = '例: [tool.mad] の下に language = "python" と protected = ["uv.lock"]'
 LANGUAGES_EXAMPLE = '例: languages = { "core/" = "python", "tools/build.py" = "python" } と unchecked = ["engines/"]'
 
@@ -187,6 +199,15 @@ def run_settings(raw: object) -> RunSettings:
     )
 
 
+def window_share(value: object) -> float:
+    if not isinstance(value, float) or not 0 < value < 1:
+        raise ConfigError(
+            "[tool.mad] の handoff_ratio が 0 より大きく 1 より小さい小数でない。"
+            "直し方: 区切りを求める文脈の大きさを、文脈の窓に対する割合で書く(例: handoff_ratio = 0.4)"
+        )
+    return value
+
+
 def load(root: Path) -> Config:
     path = root / CONFIG_FILE
     try:
@@ -228,6 +249,7 @@ def load(root: Path) -> Config:
         protected=(CONFIG_FILE, *protected),
         reviewer=reviewer,
         handoff_tokens=handoff,
+        handoff_ratio=window_share(table.get("handoff_ratio", Config.handoff_ratio)),
         languages=languages,
         unchecked=unchecked,
         remote=remotes(table.get("remote")),

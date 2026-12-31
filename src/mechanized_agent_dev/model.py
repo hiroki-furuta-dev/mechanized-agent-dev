@@ -32,6 +32,7 @@ class Config:
     protected: tuple[str, ...]
     reviewer: bool = True
     handoff_tokens: int = 400000
+    handoff_ratio: float = 0.4
     languages: tuple[tuple[str, str], ...] = ()
     unchecked: tuple[str, ...] = ()
     remote: tuple[Remote, ...] = ()

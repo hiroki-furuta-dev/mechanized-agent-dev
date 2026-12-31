@@ -23,6 +23,8 @@ NAMES = {
     agents.BROKEN_ENTRY: BROKEN_ENTRY,
     "設定を読めないので": CONFIG,
 }
+CODEX_WINDOW = 258400
+WIDE_WINDOW = 1000000
 WHOLE_SESSION = {"input_tokens": 9000000}
 Run = Callable[[Repo, Path | None], Outcome]
 
@@ -95,11 +97,12 @@ def codex_output(name: str, expected: str, response: str, *stoppers: str) -> Sce
     return Scenario(f"Codex: {name}", expected, run, extra_files=lessons.LESSONS, stoppers=stoppers)
 
 
-def codex_stop(change: Callable[[Repo], None], used: int | None = None) -> Run:
+def codex_stop(change: Callable[[Repo], None], used: int | None = None, window: int | None = None) -> Run:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         change(repo)
         path = repo.path.parent / f"{repo.path.name}-rollout.jsonl"
-        info = {"total_token_usage": WHOLE_SESSION, "last_token_usage": {"input_tokens": used}}
+        usage = {"total_token_usage": WHOLE_SESSION, "last_token_usage": {"input_tokens": used}}
+        info = usage | ({} if window is None else {"model_context_window": window})
         counted = {"type": "event_msg", "payload": {"type": "token_count", "info": info}}
         closed = {"type": "event_msg", "payload": {"type": "task_complete"}}
         path.write_text("".join(json.dumps(event) + "\n" for event in (counted, closed)), encoding="utf-8")
@@ -247,6 +250,13 @@ CODEX_SCENARIOS = (
         codex_stop(unchanged, 40000),
         extra_files=LOW_THRESHOLD,
     ),
+    Scenario(
+        "Codex: 既定の設定で、使用量が窓の割合を超えたら、区切りを求める文が出る",
+        BLOCK,
+        codex_stop(unchanged, 110000, CODEX_WINDOW),
+        stoppers=(NOTICE,),
+    ),
+    Scenario("Codex: 広い窓では、同じ使用量で区切りを求めない", ALLOW, codex_stop(unchanged, 110000, WIDE_WINDOW)),
 )
 WRITE, EDIT, RUN = "write_file", "edit_file", "run_command"
 ANTIGRAVITY_SCENARIOS = (

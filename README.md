@@ -31,7 +31,11 @@ mkdir -p .agents && uv run mad agents --hooks antigravity > .agents/hooks.json
 
 - 置いた設定は、`[tool.mad]` の `protected` に `.codex/` と `.agents/` を足して守る。
 - Codex は、プロジェクトと hook を人が信頼するまで、hook を黙って飛ばす。置いた後と、中身を変えた後に、Codex の `/hooks` で信頼する。
-- Codex の文脈の窓は、区切りを求めるしきい値の既定(`handoff_tokens` = 400000)より小さいことがある。その場合は、しきい値を窓より下に下げる。
+- 区切りを求めるしきい値は、`[tool.mad]` の `handoff_tokens`(既定 400000)である。会話の記録から文脈の窓が読めるとき(Codex)は、窓の `handoff_ratio` 倍(既定 0.4)のほうが小さければ、そちらを使う。
+
+## 検査と hook が働くかを点検する
+
+`uv run mad doctor` が、設定、commit の前の検査、エージェントの hook を点検し、足りないものと直し方を出す。不合格があれば、終了コードは 1 になる。`--agent codex` のように、エージェントを1つ選べる。`--json` もある。hook が実際に呼ばれたかは分からないので、Claude Code と Codex では `/hooks` でも確かめる。
 
 ## 作業を無人で実行する
 

@@ -11,6 +11,7 @@ from lab import (
     canary,
     cpp,
     csharp,
+    doctor,
     handoff,
     hooks,
     install,
@@ -22,6 +23,7 @@ from lab import (
     population,
     remote,
     runner,
+    secrets,
     stop,
     unattended,
 )
@@ -366,6 +368,8 @@ def test_every_blocking_scenario_names_the_check_that_must_stop_it() -> None:
         *remote.SCENARIOS,
         *adapters.SCENARIOS,
         *unattended.SCENARIOS,
+        *secrets.SCENARIOS,
+        *doctor.SCENARIOS,
         *agent.scenarios(),
     )
     assert [scenario.name for scenario in planned if scenario.expected == BLOCK and not scenario.stoppers] == []
