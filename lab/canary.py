@@ -7,6 +7,7 @@ from lab import (
     cpp,
     csharp,
     doctor,
+    glossary,
     handoff,
     hooks,
     install,
@@ -58,6 +59,7 @@ def by_name(name: str) -> Scenario:
             *unattended.SCENARIOS,
             *secrets.SCENARIOS,
             *doctor.SCENARIOS,
+            *glossary.SCENARIOS,
         )
         if scenario.name == name
     )
@@ -1921,6 +1923,54 @@ CANARIES = (
         "    return config.handoff_tokens",
         by_name("Codex: 既定の設定で、使用量が窓の割合を超えたら、区切りを求める文が出る"),
         BYPASSED,
+    ),
+    Canary(
+        "用語の検査が、見つけた避ける語を見逃す",
+        "checks/glossary.py",
+        "    if messages:",
+        "    if False:",
+        by_name("用語: 避ける語を、関数の名前の一部に使う"),
+        BYPASSED,
+    ),
+    Canary(
+        "用語の検査が、用語集の書式の誤りを見逃す",
+        "checks/glossary.py",
+        "    if found.problems:",
+        "    if False:",
+        by_name("用語: 用語集の行の定義を空にする"),
+        BYPASSED,
+    ),
+    Canary(
+        "用語の検査が、正式名と避ける語の衝突を見逃す",
+        "glossary.py",
+        "        if same(word, term.name)",
+        "        if False",
+        by_name("用語: 別の語の正式名を、避ける語にする"),
+        BYPASSED,
+    ),
+    Canary(
+        "用語の検査が、単語の一部だけの一致も止める",
+        "glossary.py",
+        "        if parts[start : start + len(wanted)] == wanted:",
+        '        if "".join(wanted) in "".join(parts):',
+        by_name("用語: 避ける語を含むだけの別の単語と、文字列の中の避ける語"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "用語の検査が、用語集の変更まとめを出さない",
+        "checks/glossary.py",
+        "    changes = glossary.summary(before, text) if changed else ()",
+        "    changes = ()",
+        by_name("用語: 用語集の変更を、まとめを出して通す"),
+        WRONGLY_STOPPED,
+    ),
+    Canary(
+        "無人の実行の報告から、用語集の変更まとめを落とす",
+        "agent_run.py",
+        "        glossary=wording,",
+        "",
+        by_name("用語: 無人の実行の報告に、用語集の変更まとめを載せる"),
+        WRONGLY_STOPPED,
     ),
 )
 

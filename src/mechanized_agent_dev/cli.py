@@ -20,6 +20,7 @@ from mechanized_agent_dev import (
     csharp,
     doctor,
     gitio,
+    glossary,
     hooks,
     init,
     kit,
@@ -175,6 +176,17 @@ def parser() -> argparse.ArgumentParser:
         "kind", nargs="?", metavar="KIND", help="類型の名前(英小文字と数字をハイフンでつなぐ)。add で使う"
     )
     record.add_argument("what", nargs="?", metavar="WHAT", help="起きた誤りを1文で。add で使う")
+    vocabulary = commands.add_parser(
+        "glossary",
+        help=f"用語集({glossary.FILE})の語の一覧か、比較元からの変更まとめを出す",
+        description=f"指定が無ければ、{glossary.FILE} の語を、{glossary.NAME}、{glossary.DEFINITION}、{glossary.AVOID}と"
+        "一緒に出す。ファイルが無ければ、書き方の見本を出す。--base か --since を付けると、語の追加、変更、削除のまとめを"
+        "出す(PR の説明にそのまま貼れる)。終了コードは、用語集の書式に誤りがあれば 1、比較元を読めなければ 2、ほかは 0",
+    )
+    origin = vocabulary.add_mutually_exclusive_group()
+    origin.add_argument("--base", metavar="REF", help="REF と分かれた所から HEAD までの変更をまとめる")
+    origin.add_argument("--since", metavar="REF", help="REF から作業ツリーまでの変更をまとめる")
+    vocabulary.add_argument("--json", action="store_true", help="一覧か変更まとめを JSON で出す")
     commands.add_parser(
         "lessons",
         help="標準入力の失敗の文言に合う教訓を出す",
@@ -516,6 +528,35 @@ def ledger_add(root: Path, kind: str | None, what: str | None) -> int:
     return 0
 
 
+def glossary_sides(root: Path, args: Options) -> tuple[str | None, str | None]:
+    if args.base is not None:
+        return glossary.text_at(root, gitio.merge_base(root, args.base)), glossary.text_at(root, "HEAD")
+    if args.since is not None and not gitio.has_ref(root, f"{args.since}^{{commit}}"):
+        raise ConfigError(f"比較元の commit が無い: {args.since}。直し方: 取得済みのブランチか commit を渡す")
+    return None if args.since is None else glossary.text_at(root, args.since), glossary.text_at(root, None)
+
+
+def show_glossary(root: Path, args: Options) -> int:
+    before, text = glossary_sides(root, args)
+    found = glossary.read(text)
+    comparing = args.base is not None or args.since is not None
+    if args.as_json:
+        body = (
+            asdict(glossary.compare(glossary.read(before).terms, found.terms))
+            if comparing
+            else {"terms": [asdict(term) for term in found.terms]}
+        )
+        shown = {"file": glossary.FILE, "exists": text is not None, **body, "problems": found.problems}
+        print(json.dumps(shown, ensure_ascii=False))
+    elif comparing:
+        print("\n".join(glossary.summary(before, text)))
+    else:
+        print("\n".join(glossary.ABSENT if text is None else glossary.listing(found.terms)))
+    if found.problems and not args.as_json:
+        print("\n".join((*found.problems, *glossary.GUIDE)), file=sys.stderr)
+    return 1 if found.problems else 0
+
+
 def timed(context: Context, run: Check) -> tuple[Result, float]:
     started = time.monotonic()
     result = run(context)
@@ -668,6 +709,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
+        if args.command == "glossary":
+            return show_glossary(root, args)
         if args.command == "doctor":
             return diagnose(root, args.only, args.as_json)
         if args.command == "report":

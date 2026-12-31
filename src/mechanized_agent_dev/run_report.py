@@ -33,6 +33,7 @@ class Record:
     tokens: int | None = None
     cost_usd: float | None = None
     said: str = ""
+    glossary: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ def parse(text: str) -> Record | None:
     failed, details = boundary.strings(table.get("failed_checks")), boundary.strings(table.get("details"))
     changed, unresolved = boundary.strings(table.get("changed")), boundary.strings(table.get("unresolved"))
     warnings = boundary.strings(table.get("warnings"))
+    glossary = boundary.strings(table.get("glossary", list[object]()))
     if (
         not isinstance(at, str)
         or moment(at) is None
@@ -110,6 +112,7 @@ def parse(text: str) -> Record | None:
         or changed is None
         or unresolved is None
         or warnings is None
+        or glossary is None
     ):
         return None
     return Record(
@@ -130,6 +133,7 @@ def parse(text: str) -> Record | None:
         tokens=whole(table.get("tokens")),
         cost_usd=amount(table.get("cost_usd")),
         said=said,
+        glossary=glossary,
     )
 
 
@@ -172,6 +176,7 @@ def render(record: Record) -> str:
     lines.extend(section(f"変更したファイル: {len(record.changed)}件({span})", record.changed))
     if not record.changed:
         lines.append(f"変更したファイル: 0件({span})")
+    lines.extend(section("用語集の変更(暫定承認。人が確かめる):", record.glossary))
     lines.extend(section(f"未解決の記録(人が確かめる): {len(record.unresolved)}件", record.unresolved))
     lines.extend(section("注意:", record.warnings))
     lines.append(
