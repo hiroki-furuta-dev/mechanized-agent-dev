@@ -102,6 +102,22 @@ def current_branch(repo: Path) -> str:
     return _git(repo, "branch", "--show-current").strip()
 
 
+def add_branch(repo: Path, name: str, start: str) -> None:
+    _git(repo, "branch", "--no-track", "--", name, start)
+
+
+def add_worktree(repo: Path, tree: Path, branch: str) -> None:
+    _git(repo, "worktree", "add", "-q", str(tree), branch)
+
+
+def remove_worktree(repo: Path, tree: Path) -> None:
+    _git(repo, "worktree", "remove", "--force", "--force", str(tree))
+
+
+def drop_ref(repo: Path, ref: str, expected: str) -> None:
+    _git(repo, "update-ref", "-d", ref, expected)
+
+
 def _names(output: str) -> tuple[str, ...]:
     return tuple(name for name in output.split("\0") if name)
 

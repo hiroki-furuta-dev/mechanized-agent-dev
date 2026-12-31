@@ -4,14 +4,15 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, gitio, glossary, run_report, stop, tools
-from mechanized_agent_dev.model import ConfigError, RunSettings
+from mechanized_agent_dev import boundary, gitio, glossary, locking, run_report, stop, systemd, tools, worktree
+from mechanized_agent_dev.model import NO_ISOLATION, SYSTEMD, ConfigError, RunSettings
 from mechanized_agent_dev.run_report import Record, amount, whole
 
 BEFORE = "開始前"
@@ -65,6 +66,9 @@ TOKEN_KEYS = (
 NO_STOP_HOOK = "終わる前の hook が動いた記録が無い(この変更を検証の係は見ていない)。直し方: uv run mad init が出す残りの手順で、プラグインを入れる"
 NO_USAGE = "費用とトークンを読めなかった。費用の上限を超えていないかは、確かめていない"
 REWRITTEN = "未解決の記録のファイルが、実行の間に書き換えられた。前からあった行も含めて、今ある行を全部載せた"
+NO_COMMIT = "commit が1つも無いので、変更を比べる元が無い。直し方: 最初の commit をしてから実行する"
+NOT_INCLUDED = "元の作業ツリーに commit していない変更がある。この回は HEAD から始めたので、その変更は入っていない"
+SOURCES = "PYTHONPATH"
 
 
 @dataclass(frozen=True)
@@ -78,6 +82,7 @@ class Ended:
     code: int | None
     out: str
     err: str
+    left: str = ""
 
 
 @dataclass(frozen=True)
@@ -106,6 +111,19 @@ class Finding:
     stopped_at: str | None = None
     reason: str = ""
     checked: Checked = Checked(True)
+
+
+@dataclass(frozen=True)
+class Work:
+    root: Path
+    asked: Job
+    settings: RunSettings
+    checker: Sequence[str]
+    arguments: Sequence[str]
+    standard: bool
+    start: str
+    at: str
+    began: float
 
 
 def one_line(text: str, limit: int = LINE_LIMIT) -> str:
@@ -149,16 +167,27 @@ def command(settings: RunSettings, override: str) -> list[str]:
     ]
 
 
-def execute(arguments: Sequence[str], root: Path, env: Mapping[str, str], text: str, timeout: float) -> Ended:
+def execute(
+    arguments: Sequence[str],
+    root: Path,
+    env: Mapping[str, str],
+    text: str,
+    timeout: float,
+    isolate: str = NO_ISOLATION,
+) -> Ended:
+    unit = systemd.unit_name() if isolate == SYSTEMD else ""
+    direct = [shutil.which(arguments[0]) or arguments[0], *arguments[1:]]
+    left = ""
     with tempfile.TemporaryDirectory() as name:
         given, out, err = (Path(name) / part for part in ("given", "out", "err"))
         given.write_text(text, encoding="utf-8")
+        launched = systemd.wrapped(direct, root, env, unit, timeout, Path(name) / "plan") if unit else direct
         with given.open("rb") as reading, out.open("wb") as writing, err.open("wb") as complaining:
             try:
                 process = subprocess.Popen(
-                    [shutil.which(arguments[0]) or arguments[0], *arguments[1:]],
+                    launched,
                     cwd=root,
-                    env=dict(env),
+                    env=dict(os.environ if unit else env),
                     stdin=reading,
                     stdout=writing,
                     stderr=complaining,
@@ -175,10 +204,13 @@ def execute(arguments: Sequence[str], root: Path, env: Mapping[str, str], text: 
             finally:
                 tools.stop_session(process.pid)
                 process.wait()
+                if unit and not systemd.stop(unit):
+                    left = unit
         return Ended(
             code,
             out.read_text(encoding="utf-8", errors="replace"),
             err.read_text(encoding="utf-8", errors="replace"),
+            left,
         )
 
 
@@ -229,6 +261,11 @@ def read(text: str) -> Stream:
 
 
 def trouble(ended: Ended, stream: Stream, settings: RunSettings, standard: bool) -> str | None:
+    if ended.left:
+        return (
+            f"エージェントの unit が止まったことを確かめられない: {ended.left}。"
+            f"直し方: systemctl --user status {ended.left} を見て、残っていれば systemctl --user kill -s KILL {ended.left} で止める"
+        )
     if ended.code is None:
         return f"時間の上限({settings.timeout:g} 秒)までに終わらなかったので、止めた"
     if stream.kind == "error_max_turns":
@@ -299,7 +336,7 @@ def newly_unresolved(before: str, after: str) -> tuple[str, ...]:
 
 def start_problem(root: Path) -> str | None:
     if not gitio.has_ref(root, "HEAD"):
-        return "commit が1つも無いので、変更を比べる元が無い。直し方: 最初の commit をしてから実行する"
+        return NO_COMMIT
     dirty = gitio.changed_worktree(root)
     if not dirty:
         return None
@@ -347,55 +384,143 @@ def notes(stream: Stream, standard: bool) -> tuple[str, ...]:
     )
 
 
-def run(root: Path, asked: Job, settings: RunSettings, checker: Sequence[str]) -> Record:
-    began = time.monotonic()
-    at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
-    override = os.environ.get(COMMAND_VARIABLE, "")
-    arguments = command(settings, override)
-    standard = not override and not settings.command
-    start = gitio.commit_of(root, "HEAD")
-    problem = start_problem(root)
-    if problem is not None:
-        seconds = spent(began, time.monotonic())
-        return Record(at, asked.name, False, BEFORE, problem, start, start, seconds, turns=0, tokens=0, cost_usd=0.0)
-    env = environment(os.environ)
-    before = unresolved_text(root)
-    ended = execute(arguments, root, env, asked.text, settings.timeout)
+def refused(work: Work, problem: str) -> Record:
+    seconds = spent(work.began, time.monotonic())
+    return Record(
+        work.at,
+        work.asked.name,
+        False,
+        BEFORE,
+        problem,
+        work.start,
+        work.start,
+        seconds,
+        turns=0,
+        tokens=0,
+        cost_usd=0.0,
+    )
+
+
+def perform(work: Work, tree: Path, env: dict[str, str]) -> Record:
+    start, settings = work.start, work.settings
+    before = unresolved_text(tree)
+    ended = execute(work.arguments, tree, env, work.asked.text, settings.timeout, settings.isolate)
     stream = read(ended.out)
-    stopped = trouble(ended, stream, settings, standard)
+    stopped = trouble(ended, stream, settings, work.standard)
     changed, unresolved, wording, end = tuple[str, ...](), tuple[str, ...](), tuple[str, ...](), ""
     try:
-        end = gitio.commit_of(root, "HEAD")
-        unresolved = newly_unresolved(before, unresolved_text(root))
-        changed = gitio.changed_against(root, start)
-        wording = glossary_changes(root, start, changed)
+        end = gitio.commit_of(tree, "HEAD")
+        unresolved = newly_unresolved(before, unresolved_text(tree))
+        changed = gitio.changed_against(tree, start)
+        wording = glossary_changes(tree, start, changed)
         found = (
-            judge(root, start, changed, checker, env, settings.check_timeout, unresolved)
+            judge(tree, start, changed, work.checker, env, settings.check_timeout, unresolved)
             if stopped is None
             else Finding(RUNNING, stopped)
         )
-    except gitio.GitError as error:
+    except (gitio.GitError, OSError) as error:
         found = Finding(RUNNING, one_line(f"{stopped or '実行の後に、リポジトリを読めない'}: {error}"))
     return Record(
-        at=at,
-        name=asked.name,
+        at=work.at,
+        name=work.asked.name,
         ok=found.stopped_at is None,
         stopped_at=found.stopped_at,
         reason=found.reason,
         start_commit=start,
         end_commit=end,
-        seconds=spent(began, time.monotonic()),
+        seconds=spent(work.began, time.monotonic()),
         failed_checks=found.checked.failed,
         details=found.checked.details,
         changed=changed,
         unresolved=unresolved,
-        warnings=notes(stream, standard),
+        warnings=notes(stream, work.standard),
         turns=stream.turns,
         tokens=stream.tokens,
         cost_usd=stream.cost_usd,
         said=stream.said.strip()[:SAID_LIMIT],
         glossary=wording,
     )
+
+
+def held(work: Work, tree: Path, env: dict[str, str]) -> Record:
+    with locking.hold(Path(gitio.git_dir(tree)) / locking.FILE) as taken:
+        work = replace(work, start=gitio.commit_of(tree, "HEAD"))
+        problem = taken or start_problem(tree)
+        return perform(work, tree, env) if problem is None else refused(work, problem)
+
+
+def sourced(env: dict[str, str], root: Path, tree: Path) -> dict[str, str]:
+    places = (*worktree.moved(root, tree, sys.path), env.get(SOURCES, ""))
+    joined = os.pathsep.join(place for place in places if place)
+    return {**env, SOURCES: joined} if joined else env
+
+
+def leftover(tree: Path) -> tuple[str, ...]:
+    try:
+        dirty = gitio.changed_worktree(tree)
+    except (gitio.GitError, OSError) as error:
+        return (f"一時の作業ツリーに残った変更を読めないまま、作業ツリーを消した: {one_line(str(error))}",)
+    if not dirty:
+        return ()
+    shown = ", ".join(dirty[:DIRTY_SHOWN])
+    return (f"commit していない変更 {len(dirty)}件を、一時の作業ツリーと一緒に消した: {shown}",)
+
+
+def settled(record: Record, place: worktree.Place, tip: str, lost: Sequence[str], left: worktree.Left) -> Record:
+    strayed = (
+        f"作業ブランチ {place.branch} の先頭が、終わったときの commit と違う。"
+        f"直し方: 終わったときの commit を残すなら git branch <名前> {record.end_commit} を実行する"
+        if record.end_commit and tip != record.end_commit
+        else ""
+    )
+    warnings = (
+        *record.warnings,
+        *lost,
+        *((strayed,) if strayed and not record.ok else ()),
+        *((f"commit が増えなかったので、作業ブランチ {place.branch} を消した",) if not left.branch else ()),
+        *(
+            (
+                f"一時の作業ツリーを片付けられなかった: {left.trouble}。直し方: 使っているプロセスを止め、git worktree list を見て消す",
+            )
+            if left.trouble
+            else ()
+        ),
+    )
+    if strayed and record.ok:
+        record = replace(record, ok=False, stopped_at=RESULT, reason=strayed)
+    return replace(record, branch=left.branch, warnings=warnings)
+
+
+def separated(work: Work, env: dict[str, str], branch: str | None) -> Record:
+    if not work.start:
+        return refused(work, NO_COMMIT)
+    ahead = (NOT_INCLUDED,) if gitio.changed_worktree(work.root) else ()
+    try:
+        place = worktree.create(work.root, work.start, branch)
+    except gitio.GitError as error:
+        return refused(work, f"一時の作業ツリーを作れない: {error}")
+    try:
+        record = held(work, place.tree, sourced(env, work.root, place.tree))
+        lost = leftover(place.tree)
+        tip = gitio.commit_of(work.root, f"{worktree.BRANCHES}{place.branch}")
+    finally:
+        left = worktree.remove(place)
+    return settled(record, place, tip, (*ahead, *lost), left)
+
+
+def run(root: Path, asked: Job, settings: RunSettings, checker: Sequence[str], branch: str | None = None) -> Record:
+    began = time.monotonic()
+    at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    override = os.environ.get(COMMAND_VARIABLE, "")
+    arguments = command(settings, override)
+    standard = not override and not settings.command
+    start = gitio.commit_of(root, "HEAD")
+    work = Work(root, asked, settings, checker, arguments, standard, start, at, began)
+    problem = systemd.problem(settings.isolate)
+    if problem is not None:
+        return refused(work, problem)
+    env = environment(os.environ)
+    return separated(work, env, branch) if settings.worktree else held(work, root, env)
 
 
 def notify(root: Path, record: Record, settings: RunSettings) -> tuple[bool, str] | None:

@@ -98,6 +98,15 @@ def test_a_malformed_record_is_not_read(key: str, value: object) -> None:
     assert run_report.parse(without(key, value)) is None and run_report.parse("[]") is None
 
 
+def test_the_branch_left_by_a_run_is_kept_and_shown() -> None:
+    left = replace(GOOD, branch="mad-run/1")
+    assert run_report.parse(json.dumps(asdict(left))) == left
+    old = json.dumps(asdict(GOOD)).replace(', "branch": ""', "")
+    assert "branch" not in old and run_report.parse(old) == GOOD and run_report.parse(without("branch", 3)) is None
+    shown = "作業ブランチ: mad-run/1(確かめる: git log -p aaaaaaa..mad-run/1、消す: git branch -D mad-run/1)"
+    assert shown in run_report.render(left).splitlines() and "作業ブランチ" not in run_report.render(GOOD)
+
+
 def test_an_unreadable_amount_is_unknown() -> None:
     assert run_report.whole(True) is None and run_report.whole(1.5) is None and run_report.whole(2) == 2
     assert run_report.amount(True) is None and run_report.amount(float("nan")) is None

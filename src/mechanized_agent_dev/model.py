@@ -2,6 +2,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+NO_ISOLATION = "none"
+SYSTEMD = "systemd"
+ISOLATIONS = (NO_ISOLATION, SYSTEMD)
+
 
 class ConfigError(Exception):
     pass
@@ -26,6 +30,8 @@ class RunSettings:
     command: tuple[str, ...] = ()
     notify: tuple[str, ...] = ()
     notify_always: bool = False
+    worktree: bool = False
+    isolate: str = NO_ISOLATION
 
 
 @dataclass(frozen=True)

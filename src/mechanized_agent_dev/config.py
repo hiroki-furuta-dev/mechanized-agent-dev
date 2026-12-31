@@ -5,7 +5,7 @@ import tomllib
 from pathlib import Path
 
 from mechanized_agent_dev import boundary, scope
-from mechanized_agent_dev.model import Config, ConfigError, Remote, RunSettings
+from mechanized_agent_dev.model import ISOLATIONS, Config, ConfigError, Remote, RunSettings
 
 CONFIG_FILE = "pyproject.toml"
 KEYS = frozenset(
@@ -161,7 +161,19 @@ def remotes(raw: object) -> tuple[Remote, ...]:
     return found
 
 
-RUN_KEYS = frozenset({"max_turns", "max_budget_usd", "timeout", "check_timeout", "command", "notify", "notify_always"})
+RUN_KEYS = frozenset(
+    {
+        "max_turns",
+        "max_budget_usd",
+        "timeout",
+        "check_timeout",
+        "command",
+        "notify",
+        "notify_always",
+        "worktree",
+        "isolate",
+    }
+)
 RUN_EXAMPLE = "例: [tool.mad.run] の下に max_turns = 40 と max_budget_usd = 2.0 と timeout = 900"
 
 
@@ -199,6 +211,23 @@ def run_command(table: dict[str, object], key: str) -> tuple[str, ...]:
     return found
 
 
+def run_flag(table: dict[str, object], key: str) -> bool:
+    found = table.get(key, False)
+    if not isinstance(found, bool):
+        raise ConfigError(f"[tool.mad.run] の {key} が真偽値でない。直し方: true か false で書く")
+    return found
+
+
+def run_isolation(table: dict[str, object]) -> str:
+    found = table.get("isolate", RunSettings.isolate)
+    if not isinstance(found, str) or found not in ISOLATIONS:
+        raise ConfigError(
+            f"[tool.mad.run] の isolate が、使える値でない: {found}。"
+            f'直し方: {" か ".join(ISOLATIONS)} を文字列で書く。例: isolate = "systemd"'
+        )
+    return found
+
+
 def run_settings(raw: object) -> RunSettings:
     table = boundary.table({} if raw is None else raw)
     if table is None or set(table) - RUN_KEYS:
@@ -208,9 +237,6 @@ def run_settings(raw: object) -> RunSettings:
     turns = run_limit(table, "max_turns", RunSettings.max_turns)
     if not turns.is_integer():
         raise ConfigError(f"[tool.mad.run] の max_turns が整数でない。直し方: 正の整数で書く。{RUN_EXAMPLE}")
-    always = table.get("notify_always", False)
-    if not isinstance(always, bool):
-        raise ConfigError("[tool.mad.run] の notify_always が真偽値でない。直し方: true か false で書く")
     return RunSettings(
         max_turns=int(turns),
         max_budget_usd=run_limit(table, "max_budget_usd", RunSettings.max_budget_usd),
@@ -218,7 +244,9 @@ def run_settings(raw: object) -> RunSettings:
         check_timeout=run_limit(table, "check_timeout", RunSettings.check_timeout),
         command=run_command(table, "command"),
         notify=run_command(table, "notify"),
-        notify_always=always,
+        notify_always=run_flag(table, "notify_always"),
+        worktree=run_flag(table, "worktree"),
+        isolate=run_isolation(table),
     )
 
 

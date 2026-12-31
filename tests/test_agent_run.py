@@ -57,6 +57,9 @@ def test_the_run_settings_are_read_from_their_own_table(tmp_path: Path) -> None:
         'command = ["agent", "a b"]\nnotify = "send \'to me\'"\nnotify_always = true'
     )
     assert loaded(tmp_path, body) == RunSettings(5, 1.0, 2.5, 60.0, ("agent", "a b"), ("send", "to me"), True)
+    apart = loaded(tmp_path, '[tool.mad.run]\nworktree = true\nisolate = "systemd"')
+    assert apart == RunSettings(worktree=True, isolate="systemd")
+    assert (RunSettings().worktree, RunSettings().isolate) == (False, "none")
 
 
 @pytest.mark.parametrize(
@@ -75,6 +78,9 @@ def test_the_run_settings_are_read_from_their_own_table(tmp_path: Path) -> None:
         ('notify = "send \'x"', "notify の形"),
         ("notify = 3", "notify の形"),
         ("notify_always = 1", "notify_always が真偽値でない"),
+        ('worktree = "yes"', "worktree が真偽値でない"),
+        ('isolate = "docker"', "isolate が、使える値でない: docker"),
+        ("isolate = true", "isolate が、使える値でない: True"),
     ],
 )
 def test_a_wrong_run_table_is_rejected_with_the_way_to_fix_it(tmp_path: Path, line: str, word: str) -> None:
@@ -386,6 +392,18 @@ def test_arguments_win_over_the_declared_settings() -> None:
     assert cli.run_settings(cli.options([*given, "--notify-always"]), declared) == RunSettings(
         1, 2.0, 3.0, 9.0, ("a",), ("c", "d"), True
     )
+
+
+def test_the_places_to_run_are_chosen_by_arguments_over_the_declared_settings() -> None:
+    declared = RunSettings(worktree=True, isolate="systemd")
+    assert cli.run_settings(cli.options(["run", "x", "--branch", "b"]), declared) == declared
+    given = cli.options(["run", "x", "--no-worktree", "--isolate", "none"])
+    assert cli.run_settings(given, declared) == RunSettings()
+    asked = cli.options(["run", "x", "--worktree", "--isolate", "systemd", "--branch", "b"])
+    assert cli.run_settings(asked, RunSettings()) == declared and asked.branch == "b"
+    for words in (["--branch", "b"], ["--branch", "b", "--no-worktree"]):
+        with pytest.raises(ConfigError, match="直し方: --worktree も付ける"):
+            cli.run_settings(cli.options(["run", "x", *words]), RunSettings())
 
 
 def test_the_unresolved_file_is_the_one_the_stop_hook_writes(bare: lab.Repo) -> None:
