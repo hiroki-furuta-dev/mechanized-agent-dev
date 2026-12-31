@@ -12,6 +12,18 @@ def toml_table(text: str) -> dict[str, object]:
     return dict(tomllib.loads(text))
 
 
+def json_rows(text: str) -> list[dict[str, object]]:
+    found = list[dict[str, object]]()
+    for line in text.splitlines():
+        try:
+            row = table(json_value(line))
+        except json.JSONDecodeError:
+            continue
+        if row is not None:
+            found.append(row)
+    return found
+
+
 class DuplicateKey(ValueError):
     pass
 

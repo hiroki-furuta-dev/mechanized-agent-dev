@@ -35,6 +35,7 @@ class Record:
     said: str = ""
     glossary: tuple[str, ...] = ()
     branch: str = ""
+    review: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,7 @@ def parse(text: str) -> Record | None:
     changed, unresolved = boundary.strings(table.get("changed")), boundary.strings(table.get("unresolved"))
     warnings, branch = boundary.strings(table.get("warnings")), table.get("branch", "")
     glossary = boundary.strings(table.get("glossary", list[object]()))
+    review = boundary.strings(table.get("review", list[object]()))
     if (
         not isinstance(at, str)
         or moment(at) is None
@@ -115,6 +117,7 @@ def parse(text: str) -> Record | None:
         or warnings is None
         or glossary is None
         or not isinstance(branch, str)
+        or review is None
     ):
         return None
     return Record(
@@ -137,6 +140,7 @@ def parse(text: str) -> Record | None:
         said=said,
         glossary=glossary,
         branch=branch,
+        review=review,
     )
 
 
@@ -186,6 +190,7 @@ def render(record: Record) -> str:
         )
     lines.extend(section("用語集の変更(暫定承認。人が確かめる):", record.glossary))
     lines.extend(section(f"未解決の記録(人が確かめる): {len(record.unresolved)}件", record.unresolved))
+    lines.extend(section("別のモデルのレビュー(指摘と返答):", record.review))
     lines.extend(section("注意:", record.warnings))
     lines.append(
         f"費用: {dollars(record.cost_usd)}、トークン: {shown(record.tokens)}、ターン: {shown(record.turns)}、"

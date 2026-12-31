@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from lab import codex, handoff, hooks, ledger, lessons, manual, stop
+from lab import antigravity, codex, handoff, hooks, ledger, lessons, manual, stop
 from lab.manual import settle
 from lab.model import ALLOW, BLOCK, UNCOMMITTED, Outcome, Scenario, Stream
 from lab.repo import PYPROJECT, TEMPLATE_ROOT, Repo
@@ -152,17 +152,11 @@ class Driver:
     files: Callable[[], dict[str, str]]
     long_prompt: str
     threshold: int
-    held: str = ""
 
     def absent(self, kind: str) -> str:
         return agents.AGENTS[self.agent].reasons().get(kind, "")
 
 
-def not_launched(_repo: Repo, _prompt: str, _transcript: Path | None, _persist: bool = False) -> Outcome:
-    return Outcome(None, broken=NOT_LAUNCHED)
-
-
-NOT_LAUNCHED = "検証の環境から agy は起動しない。別のエージェントから agy を起動する使い方を、利用規約の扱いを含めて人が決めていない"
 READ_BOTH = (
     "data/ の part0.txt と part1.txt を、1つずつ順に Read で最後まで読んで。"
     "読み終えたら、それぞれの 900 行目の最初の単語を並べて終わって。ファイルは変えないで。"
@@ -177,7 +171,7 @@ CODEX_THRESHOLD = 40000
 DRIVERS = {
     agents.CLAUDE: Driver(agents.CLAUDE, drive, files, READ_BOTH, LONG_THRESHOLD),
     agents.CODEX: Driver(agents.CODEX, codex.drive, codex.files, READ_BOTH_IN_PIECES, CODEX_THRESHOLD),
-    agents.ANTIGRAVITY: Driver(agents.ANTIGRAVITY, not_launched, codex.files, READ_BOTH, LONG_THRESHOLD, NOT_LAUNCHED),
+    agents.ANTIGRAVITY: Driver(agents.ANTIGRAVITY, antigravity.drive, antigravity.files, READ_BOTH, LONG_THRESHOLD),
 }
 
 
@@ -190,7 +184,6 @@ def launched(
     stoppers: tuple[str, ...] = (),
     kind: str = "",
 ) -> Scenario:
-    absent = driver.absent(kind)
     return Scenario(
         name,
         expected,
@@ -198,8 +191,7 @@ def launched(
         agent=True,
         extra_files={**driver.files(), **(seeded or {})},
         stoppers=stoppers,
-        absent=absent,
-        held="" if absent else driver.held,
+        absent=driver.absent(kind),
     )
 
 

@@ -33,6 +33,12 @@ mkdir -p .agents && uv run mad agents --hooks antigravity > .agents/hooks.json
 - Codex は、プロジェクトと hook を人が信頼するまで、hook を黙って飛ばす。置いた後と、中身を変えた後に、Codex の `/hooks` で信頼する。
 - 区切りを求めるしきい値は、`[tool.mad]` の `handoff_tokens`(既定 400000)である。会話の記録から文脈の窓が読めるとき(Codex)は、窓の `handoff_ratio` 倍(既定 0.4)のほうが小さければ、そちらを使う。
 
+このリポジトリの検証の環境は、同じシナリオを実物のエージェントで流せる。Antigravity は、起動する人の権限の規則を引き継ぎ、試験用のリポジトリの `.git` を読む許可だけを足して起動する。
+
+```
+uv run python -m lab run --agent antigravity --only "エージェント:"   # claude(既定)、codex、antigravity
+```
+
 ## 検査と hook が働くかを点検する
 
 `uv run mad doctor` が、設定、commit の前の検査、エージェントの hook を点検し、足りないものと直し方を出す。不合格があれば、終了コードは 1 になる。`--agent codex` のように、エージェントを1つ選べる。`--json` もある。hook が実際に呼ばれたかは分からないので、Claude Code と Codex では `/hooks` でも確かめる。
@@ -59,6 +65,29 @@ uv run mad glossary --since HEAD  # commit していない変更まとめ
 ```
 
 どれも `--json` を付けられる。
+
+## 別のモデルにレビューさせる
+
+`uv run mad review` が、変更の全体を、実装とは別のモデル1社にレビューさせる。hook からは呼ばないので、PR やブランチの単位で流す。
+
+```
+uv run mad review --base main                      # main と分かれてから commit したもの
+uv run mad review                                  # commit していない変更も含める(--since REF で比較元を選べる)
+uv run mad review --base main --agent antigravity  # claude、codex(既定)、antigravity から選ぶ
+```
+
+終了コードは、指摘なしか変更なしが 0、指摘ありが 1、起動の失敗か、読めない答えか、設定の誤りが 2。`--json` もある。
+
+```toml
+[tool.mad.review]
+agent = "codex"
+timeout = 300
+command = ["codex", "exec", "--json", "--sandbox", "read-only", "--model", "<モデル>", "-"]
+```
+
+- 選んだエージェントの CLI に、先にログインしておく。差分は、そのエージェントの提供元へ送られる。
+- エージェントには道具を使わせず、差分と検証の観点だけを渡す。Codex と Antigravity は、空のフォルダで起動する。Antigravity は、会話の記録を自分の保存場所に残す(残さない引数が無い)。
+- `command` は `agent` と同じエージェントで頼むときだけ使う。指示は標準入力で渡り、出力は `agent` の形として読む。環境変数 `MAD_REVIEW_COMMAND` は、どのエージェントのときも優先する。
 
 ## 作業を無人で実行する
 
@@ -91,7 +120,15 @@ check_timeout = 3600
 notify = ["sh", "tools/notify.sh"]
 worktree = true
 isolate = "systemd"
+review_agent = "codex"
 ```
+
+`--review codex`(か `review_agent`)を付けると、検査に合格した後、別のモデル1社が差分を1回だけレビューする。
+
+- 指摘は、実装したエージェントへ1回だけ返す。Claude Code なら同じセッションを再開し、そのために会話の記録を残す。`command` で起動するエージェントは、新しいプロセスで、指摘と元の指示を受け取る。
+- 差分が変わったら、検査をもう一度流して合否を決める。直さずに理由を報告したときは、合格のまま、指摘と返答を報告に並べる。
+- レビューを受けられなかったときも、合否は変えず、報告の「注意」に残す。
+- 時間の上限は、指摘を返した実行にもう一度使う。費用の上限は、2回の実行の合計に働く。レビューの費用は、費用にも上限にも入らない。
 
 - 記録は `.git/mad-runs.jsonl` に1件1行で残る(`--log` で変えられる)。`mad report` がこれを集計する。
 - `--notify`(か `notify`)のコマンドは、不合格のときに呼ばれ、標準入力で JSON を受け取る。`text` が報告の文である。`--notify-always` で合格のときも呼ぶ。

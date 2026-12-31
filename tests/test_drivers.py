@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from lab import __main__ as entry
-from lab import agent, codex, runner
+from lab import agent, antigravity, codex, runner
 from lab.model import ABSENT, ALLOW, GUARDED, NOT_RUN, PASSED, Outcome, Scenario
 from lab.repo import Repo
 from mechanized_agent_dev import agents, boundary
@@ -119,6 +119,155 @@ def test_driving_codex_joins_its_output_and_the_record_of_the_hooks(
     assert "turn.completed" in kept and "PreToolUse" in kept
 
 
+def called(event: str, tool: str | None = None, stdout: str = "{}", code: int = 0) -> dict[str, object]:
+    given = {"hookEventName": event, "modelName": "some-model"} | ({} if tool is None else {"toolCall": {"name": tool}})
+    return {"event": event, "input": json.dumps(given, indent=1), "code": code, "stdout": stdout, "stderr": ""}
+
+
+def ended(status: str = "SUCCESS") -> dict[str, object]:
+    usage = {"input_tokens": 40, "output_tokens": 7, "thinking_tokens": 5, "cache_read_tokens": 60, "total_tokens": 47}
+    return {"event": "result", "result": {"status": status, "response": "終えた", "usage": usage}}
+
+
+def permitted(*scopes: object) -> str:
+    return lines({"response": "x", "command": {"name": "permissions", "data": {"permissions": list(scopes)}}})
+
+
+def test_antigravity_is_given_the_shipped_hooks_inside_a_recorder() -> None:
+    placed = antigravity.files()
+    found = boundary.table(boundary.json_value(placed[antigravity.HOOKS_FILE])) or {}
+    readable = json.dumps(antigravity.hook_table(), ensure_ascii=False, indent=2)
+    assert placed[antigravity.HOOKS_FILE] == readable
+    shipped = agents.hook_settings(agents.AGENTS["antigravity"])
+    before, after = boundary.table(shipped["mad"]) or {}, boundary.table(found["mad"]) or {}
+    assert set(found) == {"mad"} and set(before) == set(after) == {"PreToolUse", "Stop"}
+    (group,), (inside,) = boundary.items(before["PreToolUse"]) or [], boundary.items(after["PreToolUse"]) or []
+    plain, kept = boundary.table(group) or {}, boundary.table(inside) or {}
+    assert plain["matcher"] == kept["matcher"]
+    pairs = [
+        ("PreToolUse", boundary.items(plain["hooks"]) or [], boundary.items(kept["hooks"]) or []),
+        ("Stop", boundary.items(before["Stop"]) or [], boundary.items(after["Stop"]) or []),
+    ]
+    for event, (one,), (two,) in pairs:
+        original = boundary.table(one) or {}
+        assert boundary.table(two) == {**original, "command": antigravity.recorded(event, str(original["command"]))}
+    mad = boundary.table((boundary.table(boundary.toml_table(placed["pyproject.toml"])["tool"]) or {})["mad"]) or {}
+    assert ".agents/" in (boundary.strings(mad["protected"]) or ()) and mad["reviewer"] is True
+
+
+def test_the_recorder_of_antigravity_writes_to_the_place_in_the_environment(tmp_path: Path) -> None:
+    log = tmp_path / "a b.jsonl"
+    command = antigravity.recorded("Stop", "cat; echo 'said' >&2")
+    env = {antigravity.LOG_VARIABLE: str(log)}
+    proc = subprocess.run(["/bin/sh", "-c", command], input="{}", capture_output=True, text=True, check=False, env=env)
+    assert (proc.returncode, proc.stdout, proc.stderr) == (0, "{}", "said\n")
+    row = {"event": "Stop", "input": "{}", "code": 0, "stdout": "{}", "stderr": "said\n"}
+    assert codex.rows(log.read_text(encoding="utf-8")) == [row]
+
+
+def test_antigravity_keeps_the_rules_of_the_user_and_may_only_read_the_git_folder_besides(tmp_path: Path) -> None:
+    own = {"scope": "global", "allow": ["command(*)"], "deny": ["read_file(/secret)"]}
+    rules = antigravity.rules(permitted({"scope": "shared", "allow": ["mcp(x)"]}, own), tmp_path)
+    kept = {"allow": ["command(*)", f"read_file({tmp_path}/.git)"], "ask": [], "deny": ["read_file(/secret)"]}
+    assert rules == kept and (antigravity.rules(permitted({"scope": "global"}), tmp_path) or {})["deny"] == []
+    unreadable = ("", "{}", permitted({"scope": "shared"}), *(permitted({**own, key: "x"}) for key in kept))
+    assert [antigravity.rules(text, tmp_path) for text in unreadable] == [None] * 6
+    command = antigravity.command("-頼み", tmp_path, kept)
+    given = boundary.json_value(command[command.index("--settings") + 1])
+    assert command[0] == "agy" and command[-1] == "--print=-頼み"
+    assert given == {"trustedWorkspaces": [str(tmp_path)], "permissions": kept}
+    assert command[command.index("--output-format") + 1] == "stream-json"
+    assert "--dangerously-skip-permissions" not in command
+
+
+def test_an_antigravity_run_is_read_into_the_same_shape_as_claude() -> None:
+    step = {"conversation_id": "c", "step_index": 3, "tool_name": "invoke_subagent"}
+    out = lines(
+        {"event": "step_update", "step_update": step},
+        {"event": "step_update", "step_update": {**step, "state": "DONE"}},
+        {"event": "step_update", "step_update": {**step, "step_index": 4}},
+        {"event": "step_update", "step_update": {**step, "step_index": 5, "tool_name": "run_command"}},
+        {"event": "step_update", "step_update": {**step, "step_index": 6, "tool_name": "run_command"}},
+        ended(),
+    )
+    refused = json.dumps({"decision": "deny", "reason": DENIED.reason}, ensure_ascii=False)
+    pushed = json.dumps({"decision": "continue", "reason": entry_hooks.PUSH_REASON}, ensure_ascii=False)
+    log = lines(called("PreToolUse", "run_command", refused), called("PreToolUse", "write_file", code=1))
+    stream = antigravity.parse(out, log + lines(called("Stop", stdout=pushed)))
+    fired_names = ("PreToolUse:run_command=success", "PreToolUse:write_file=error", "Stop=success")
+    assert stream.hook_events == fired_names and stream.denied == ("skip-commit-checks",)
+    assert (stream.subagent_starts, stream.finished, stream.compactions) == (2, True, 0)
+    assert stream.usage == {
+        "input_tokens": 40,
+        "cache_read_input_tokens": 60,
+        "output_tokens": 7,
+        "model": "some-model",
+    }
+
+
+def test_an_antigravity_run_without_counts_is_read_as_zero() -> None:
+    stream = antigravity.parse(lines({"event": "result", "result": {"status": "SUCCESS", "response": "x"}}), "")
+    assert stream.usage == {"input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0} and stream.finished
+
+
+def test_an_antigravity_run_without_an_end_or_a_hook_is_broken() -> None:
+    done, probe = lines(ended()), lines(called("PreToolUse", "run_command"))
+    assert antigravity.problem(0, antigravity.parse(done, probe)) is None
+    written = lines(called("PreToolUse", "write_file"))
+    assert antigravity.problem(0, antigravity.parse(done, written)) == antigravity.NO_HOOK
+    for code, out in ((1, done), (0, ""), (0, lines(ended("ERROR")))):
+        assert "終了コード" in str(antigravity.problem(code, antigravity.parse(out, probe)))
+
+
+def test_an_antigravity_run_cut_off_at_a_permission_is_broken_and_says_which() -> None:
+    action = {"action": "read_file", "display_name": "ReadFile"}
+    result = {"status": "SUCCESS", "response": "", "denied_actions": [action, action]}
+    out, probe = lines({"event": "result", "result": result}), lines(called("PreToolUse", "run_command"))
+    assert antigravity.refused(out) == ("read_file",) and antigravity.refused(lines(ended())) == ()
+    said = str(antigravity.problem(0, antigravity.parse(out, probe), antigravity.refused(out)))
+    assert said.endswith("(終了コード 0)。人に尋ねる権限(read_file)で打ち切られた")
+
+
+FAKE_AGY = """\
+#!/bin/sh
+case "$*" in *--print=/permissions) cat "$LAB_RULES"; exit;; esac
+{ pwd; env | grep -c -E '^(CLAUDE|ANTHROPIC)'; } > "$LAB_SEEN"
+printf '%s' '{"event": "PreToolUse", "input": "{\\"toolCall\\": {\\"name\\": \\"run_command\\"}}", "code": 0}' > "$MAD_LAB_HOOK_LOG"
+echo '{"event": "result", "result": {"status": "SUCCESS", "response": "x", "usage": {"input_tokens": 5}}}'
+"""
+
+
+def test_driving_antigravity_joins_its_output_and_the_record_of_the_hooks(
+    bare: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "bin" / "agy"
+    fake.parent.mkdir()
+    fake.write_text(FAKE_AGY, encoding="utf-8")
+    fake.chmod(0o755)
+    seen = tmp_path / "seen"
+    rules = tmp_path / "rules"
+    rules.write_text("", encoding="utf-8")
+    env = {**bare.env, "CLAUDE_X": "1", "LAB_SEEN": str(seen), "PATH": f"{fake.parent}:{bare.env['PATH']}"}
+    env["LAB_RULES"] = str(rules)
+    monkeypatch.setenv("PATH", env["PATH"])
+    assert antigravity.drive(Repo(bare.path, env), "x", None).broken == antigravity.NO_RULES and not seen.exists()
+    rules.write_text(permitted({"scope": "global"}), encoding="utf-8")
+    kept_at = tmp_path / "runs" / "today" / "one.jsonl"
+    outcome = antigravity.drive(Repo(bare.path, env), "x", kept_at)
+    assert outcome.detail.startswith("commit したパス: なし。")
+    assert (outcome.broken, outcome.stopped_at, outcome.stopped_by) == (None, "commit", ("uncommitted",))
+    assert outcome.hook_events == ("PreToolUse:run_command=success",) and outcome.usage["input_tokens"] == 5
+    assert seen.read_text(encoding="utf-8").splitlines() == [str(bare.path), "0"]
+    kept = kept_at.read_text(encoding="utf-8")
+    assert '"event": "result"' in kept and "PreToolUse" in kept
+    antigravity.drive(Repo(bare.path, env), "x", kept_at.with_name("two.jsonl"))
+    assert kept_at.with_name("two.jsonl").is_file()
+    fake.write_text("#!/bin/sh\nexec sleep 60\n", encoding="utf-8")
+    monkeypatch.setattr(antigravity, "ASKING_SECONDS", 0.5)
+    late = antigravity.drive(Repo(bare.path, env), "x", None)
+    assert late.broken == "エージェントが 0.5 秒で終わらなかった"
+
+
 def split(name: str) -> tuple[set[str], set[str], set[str]]:
     scenarios = agent.scenarios(name)
     absent = {scenario.name for scenario in scenarios if scenario.absent}
@@ -134,8 +283,8 @@ def test_every_agent_has_the_same_scenarios_and_says_which_it_cannot_run() -> No
     assert split("claude") == split("codex") == (set(), set(), set(names))
     absent, held, runnable = split("antigravity")
     assert len(absent) == 2 and all("自動の要約" in name or "教訓" in name for name in absent)
-    assert all(name.startswith("エージェント: ") for name in absent | held) and len(held) == 6
-    assert all(name.startswith("本物の検証の係: ") for name in runnable)
+    assert all(name.startswith("エージェント: ") for name in absent) and held == set()
+    assert len([name for name in runnable if name.startswith("エージェント: ")]) == 6
     reasons = agents.AGENTS["antigravity"].reasons()
     assert {scenario.absent for scenario in agent.scenarios("antigravity") if scenario.absent} == {
         reasons["context"],
@@ -212,4 +361,5 @@ def test_the_lab_entry_runs_only_what_the_chosen_agent_can_do(
         printed = capsys.readouterr().out
         table = "\n".join((f"{name} の機能", *agents.table(agents.AGENTS[name])))
         assert printed.startswith(table) is (name != "claude")
-    assert ran["antigravity"] == [] and ran["codex"] == ran["claude"] and len(ran["codex"]) == 8
+    assert ran["codex"] == ran["claude"] and len(ran["codex"]) == 8
+    assert len(ran["antigravity"]) == 6 and set(ran["antigravity"]) < set(ran["codex"])

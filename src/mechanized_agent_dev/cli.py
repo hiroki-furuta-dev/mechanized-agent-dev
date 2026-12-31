@@ -32,6 +32,7 @@ from mechanized_agent_dev import (
     passed,
     remote,
     remote_mutate,
+    review,
     run_report,
     scope,
     stop,
@@ -47,6 +48,7 @@ from mechanized_agent_dev.model import (
     Part,
     Remote,
     Result,
+    ReviewSettings,
     RunSettings,
 )
 
@@ -278,6 +280,13 @@ def parser() -> argparse.ArgumentParser:
         metavar="COMMAND",
         help="不合格のときに実行するコマンド。標準入力に、記録と同じ中身と報告の文(text)を JSON で渡す",
     )
+    work.add_argument(
+        "--review",
+        dest="reviewer",
+        choices=tuple(agents.AGENTS),
+        help="検査に合格した後、このエージェントに差分を1回だけレビューさせる。指摘は実装の側へ1回だけ返す。"
+        "直さずに理由を報告しても不合格にはせず、指摘と返答を報告に並べる(既定は [tool.mad.run] の review_agent。無ければ呼ばない)",
+    )
     work.add_argument("--notify-always", action="store_true", help="合格のときも通知する")
     work.add_argument(
         "--worktree",
@@ -295,6 +304,27 @@ def parser() -> argparse.ArgumentParser:
     )
     work.add_argument("--log", metavar="FILE", help=f"記録のファイル(既定 .git/{run_report.LOG_FILE})")
     work.add_argument("--json", action="store_true", help="報告を JSON で出す")
+    second = commands.add_parser(
+        "review",
+        help="変更の全体を、実装とは別のモデル1社にレビューさせる",
+        description="差分をまとめて、1つのエージェントに読み取りだけでレビューさせる。hook からは呼ばない(PR やブランチの単位で使う)。"
+        "差分が無ければ呼ばずに終わる。終了コードは、指摘なしが 0、指摘ありが 1、起動の失敗か、読めない答えか、設定の誤りが 2",
+        epilog=f"エージェント、コマンド、時間の上限は、pyproject.toml の [tool.mad.review] にも書ける(キー: "
+        f"{', '.join(sorted(config.REVIEW_KEYS))})。環境変数 {review.COMMAND_VARIABLE}=コマンド: 起動のコマンドを差し替える。"
+        "指示は標準入力で渡し、出力は、選んだエージェントの形として読む",
+    )
+    compared = second.add_mutually_exclusive_group()
+    compared.add_argument("--base", metavar="REF", help="REF と分かれた所から HEAD まで(commit したものだけ)を見せる")
+    compared.add_argument(
+        "--since", metavar="REF", help="REF から作業ツリーまでを見せる(既定は、終わる前の hook と同じ比較元)"
+    )
+    second.add_argument(
+        "--agent",
+        dest="reviewer",
+        choices=tuple(agents.AGENTS),
+        help=f"レビューするエージェント(既定は [tool.mad.review] の agent。無ければ {ReviewSettings.agent})",
+    )
+    second.add_argument("--json", action="store_true", help="結果を JSON で出す")
     weekly = commands.add_parser(
         "report",
         help="mad run の記録を集計する(既定は直近 7 日)",
@@ -343,6 +373,7 @@ class Options:
     worktree: bool | None
     branch: str | None
     isolate: str | None
+    reviewer: str | None
 
 
 def based(rest: tuple[str, ...]) -> tuple[str | None, tuple[str, ...]]:
@@ -398,6 +429,7 @@ def options(argv: Sequence[str] | None) -> Options:
     worktree: object = space.get("worktree")
     branch: object = space.get("branch")
     isolate: object = space.get("isolate")
+    reviewer: object = space.get("reviewer")
     return Options(
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
@@ -431,6 +463,7 @@ def options(argv: Sequence[str] | None) -> Options:
         worktree=worktree if isinstance(worktree, bool) else None,
         branch=branch if isinstance(branch, str) else None,
         isolate=isolate if isinstance(isolate, str) else None,
+        reviewer=reviewer if isinstance(reviewer, str) else None,
     )
 
 
@@ -681,6 +714,7 @@ def run_settings(args: Options, declared: RunSettings) -> RunSettings:
         notify_always=args.notify_always or declared.notify_always,
         worktree=separate,
         isolate=args.isolate or declared.isolate,
+        review_agent=args.reviewer or declared.review_agent,
     )
 
 
@@ -697,8 +731,8 @@ def cleaning_up_when_stopped() -> Generator[None]:
         signal.signal(signal.SIGTERM, before)
 
 
-def run_job(root: Path, declared: RunSettings, args: Options) -> int:
-    settings = run_settings(args, declared)
+def run_job(root: Path, loaded: Config, args: Options) -> int:
+    settings = run_settings(args, loaded.run)
     job = agent_run.job(instruction(args), args.name)
     log = run_report.default_log(root) if args.log is None else Path(args.log).resolve()
     try:
@@ -707,7 +741,7 @@ def run_job(root: Path, declared: RunSettings, args: Options) -> int:
         raise ConfigError(f"記録のファイルに書けない: {error}。直し方: --log に、書ける場所のパスを渡す") from error
     checker = [sys.executable, "-P", "-X", "utf8", "-c", ENTRY]
     with cleaning_up_when_stopped():
-        record = agent_run.run(root, job, settings, checker, args.branch)
+        record = agent_run.run(root, job, settings, checker, args.branch, loaded.review)
     place = f"記録: {log}"
     try:
         run_report.append(log, record)
@@ -722,6 +756,22 @@ def run_job(root: Path, declared: RunSettings, args: Options) -> int:
     else:
         print("\n".join((run_report.render(record), *(() if sent is None else (f"通知: {sent[1]}",)), place)))
     return 0 if record.ok else 1
+
+
+def review_change(root: Path, settings: ReviewSettings, args: Options) -> int:
+    target = (
+        review.worktree(root, args.since or stop.base_ref(root))
+        if args.base is None
+        else review.branch(root, args.base)
+    )
+    found = review.examine(root, target, settings, args.reviewer)
+    code = found.code()
+    if args.as_json:
+        body = {"ok": code == 0, "agent": found.agent, "kind": found.kind, "findings": found.findings()}
+        print(json.dumps({**body, "reason": found.text if code == 2 else ""}, ensure_ascii=False))
+    else:
+        print(review.render(found), file=sys.stderr if code == 2 else sys.stdout)
+    return code
 
 
 def report_runs(root: Path, args: Options) -> int:
@@ -774,7 +824,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return report_runs(root, args)
         loaded = config.load(root)
         if args.command == "run":
-            return run_job(root, loaded.run, args)
+            return run_job(root, loaded, args)
+        if args.command == "review":
+            return review_change(root, loaded.review, args)
         if args.command == "remote":
             return run_remote(root, loaded.remote, args)
         if args.command == "languages":

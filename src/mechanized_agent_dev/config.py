@@ -4,8 +4,8 @@ import shlex
 import tomllib
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, scope
-from mechanized_agent_dev.model import ISOLATIONS, Config, ConfigError, Remote, RunSettings
+from mechanized_agent_dev import agents, boundary, scope
+from mechanized_agent_dev.model import ISOLATIONS, Config, ConfigError, Remote, ReviewSettings, RunSettings
 
 CONFIG_FILE = "pyproject.toml"
 KEYS = frozenset(
@@ -15,6 +15,7 @@ KEYS = frozenset(
         "unchecked",
         "remote",
         "run",
+        "review",
         "protected",
         "reviewer",
         "handoff_tokens",
@@ -172,6 +173,7 @@ RUN_KEYS = frozenset(
         "notify_always",
         "worktree",
         "isolate",
+        "review_agent",
     }
 )
 RUN_EXAMPLE = "例: [tool.mad.run] の下に max_turns = 40 と max_budget_usd = 2.0 と timeout = 900"
@@ -199,13 +201,13 @@ def run_limit(table: dict[str, object], key: str, default: float) -> float:
     return found
 
 
-def run_command(table: dict[str, object], key: str) -> tuple[str, ...]:
+def run_command(table: dict[str, object], key: str, where: str = "[tool.mad.run]") -> tuple[str, ...]:
     if key not in table:
         return ()
     found = command_words(table[key])
     if found is None:
         raise ConfigError(
-            f"[tool.mad.run] の {key} の形が違う。直し方: コマンドを、空でない文字列か、空でない文字列の配列で書く。"
+            f"{where} の {key} の形が違う。直し方: コマンドを、空でない文字列か、空でない文字列の配列で書く。"
             f'例: {key} = ["sh", "tools/{key}.sh"]'
         )
     return found
@@ -247,6 +249,37 @@ def run_settings(raw: object) -> RunSettings:
         notify_always=run_flag(table, "notify_always"),
         worktree=run_flag(table, "worktree"),
         isolate=run_isolation(table),
+        review_agent=reviewing_agent("[tool.mad.run] の review_agent", table.get("review_agent", ""), ("",)),
+    )
+
+
+REVIEW_KEYS = frozenset({"agent", "command", "timeout"})
+REVIEW_EXAMPLE = '例: [tool.mad.review] の下に agent = "codex" と timeout = 300'
+
+
+def reviewing_agent(where: str, value: object, besides: tuple[str, ...] = ()) -> str:
+    if not isinstance(value, str) or value not in (*agents.AGENTS, *besides):
+        raise ConfigError(
+            f"{where} が、レビューを頼めるエージェントでない。直し方: {'、'.join(agents.AGENTS)} のどれかを書く"
+        )
+    return value
+
+
+def review_settings(raw: object) -> ReviewSettings:
+    table = boundary.table({} if raw is None else raw)
+    if table is None or set(table) - REVIEW_KEYS:
+        raise ConfigError(
+            f"[tool.mad.review] の形が違う。直し方: 使えるキー({', '.join(sorted(REVIEW_KEYS))})だけの表で書く。{REVIEW_EXAMPLE}"
+        )
+    timeout = positive(table.get("timeout", ReviewSettings.timeout))
+    if timeout is None:
+        raise ConfigError(
+            f"[tool.mad.review] の timeout が正の数でない。直し方: 0 より大きい秒数で書く。{REVIEW_EXAMPLE}"
+        )
+    return ReviewSettings(
+        agent=reviewing_agent("[tool.mad.review] の agent", table.get("agent", ReviewSettings.agent)),
+        command=run_command(table, "command", "[tool.mad.review]"),
+        timeout=timeout,
     )
 
 
@@ -305,4 +338,5 @@ def load(root: Path) -> Config:
         unchecked=unchecked,
         remote=remotes(table.get("remote")),
         run=run_settings(table.get("run")),
+        review=review_settings(table.get("review")),
     )

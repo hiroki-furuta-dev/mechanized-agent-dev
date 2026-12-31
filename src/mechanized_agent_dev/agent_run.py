@@ -7,12 +7,24 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from mechanized_agent_dev import boundary, gitio, glossary, locking, run_report, stop, systemd, tools, worktree
-from mechanized_agent_dev.model import NO_ISOLATION, SYSTEMD, ConfigError, RunSettings
+from mechanized_agent_dev import (
+    agents,
+    boundary,
+    gitio,
+    glossary,
+    locking,
+    review,
+    run_report,
+    stop,
+    systemd,
+    tools,
+    worktree,
+)
+from mechanized_agent_dev.model import NO_ISOLATION, SYSTEMD, ConfigError, ReviewSettings, RunSettings
 from mechanized_agent_dev.run_report import Record, amount, whole
 
 BEFORE = "開始前"
@@ -39,6 +51,10 @@ CLAUDE = (
     "--max-budget-usd",
     "{max_budget_usd}",
 )
+NOT_KEPT = "--no-session-persistence"
+RESUME = "--resume"
+LEAST_BUDGET = 0.01
+USUAL_REVIEW = ReviewSettings()
 SESSION_PREFIX = "CLAUDE"
 SIGN_IN = frozenset(
     {
@@ -65,6 +81,10 @@ TOKEN_KEYS = (
 )
 NO_STOP_HOOK = "終わる前の hook が動いた記録が無い(この変更を検証の係は見ていない)。直し方: uv run mad init が出す残りの手順で、プラグインを入れる"
 NO_USAGE = "費用とトークンを読めなかった。費用の上限を超えていないかは、確かめていない"
+SAME_MODEL = (
+    "実装と同じエージェント(claude)がレビューした。直し方: 別のモデルの目で見るには、--review に別のエージェントを渡す"
+)
+NO_REPLY = "(返答の文を読めなかった)"
 REWRITTEN = "未解決の記録のファイルが、実行の間に書き換えられた。前からあった行も含めて、今ある行を全部載せた"
 NO_COMMIT = "commit が1つも無いので、変更を比べる元が無い。直し方: 最初の commit をしてから実行する"
 NOT_INCLUDED = "元の作業ツリーに commit していない変更がある。この回は HEAD から始めたので、その変更は入っていない"
@@ -96,6 +116,7 @@ class Stream:
     tokens: int | None = None
     cost_usd: float | None = None
     stop_hooks: int = 0
+    session: str = ""
 
 
 @dataclass(frozen=True)
@@ -104,6 +125,22 @@ class Checked:
     failed: tuple[str, ...] = ()
     details: tuple[str, ...] = ()
     trouble: str = ""
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    head: str
+    dirty: tuple[str, ...]
+    diff: str
+    unresolved: str
+
+
+@dataclass(frozen=True)
+class Heard:
+    lines: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+    moved: bool = False
+    stream: Stream | None = None
 
 
 @dataclass(frozen=True)
@@ -120,10 +157,21 @@ class Work:
     settings: RunSettings
     checker: Sequence[str]
     arguments: Sequence[str]
+    override: str
     standard: bool
     start: str
     at: str
     began: float
+    reviewing: ReviewSettings
+
+
+@dataclass(frozen=True)
+class Settled:
+    found: Finding
+    end: str
+    changed: tuple[str, ...]
+    unresolved: tuple[str, ...]
+    wording: tuple[str, ...]
 
 
 def one_line(text: str, limit: int = LINE_LIMIT) -> str:
@@ -223,20 +271,8 @@ def tokens_in(event: Mapping[str, object]) -> int | None:
     return sum(found) if found else None
 
 
-def events(text: str) -> list[dict[str, object]]:
-    found = list[dict[str, object]]()
-    for line in text.splitlines():
-        try:
-            event = boundary.table(boundary.json_value(line))
-        except json.JSONDecodeError:
-            continue
-        if event is not None:
-            found.append(event)
-    return found
-
-
 def read(text: str) -> Stream:
-    listed = events(text)
+    listed = boundary.json_rows(text)
     fired = sum(
         1
         for event in listed
@@ -246,7 +282,7 @@ def read(text: str) -> Stream:
     if not results:
         return Stream(stop_hooks=fired)
     last = results[-1]
-    said = last.get("result")
+    said, session = last.get("result"), last.get("session_id")
     return Stream(
         finished=True,
         failed=last.get("is_error") is True,
@@ -257,6 +293,7 @@ def read(text: str) -> Stream:
         tokens=tokens_in(last),
         cost_usd=amount(last.get("total_cost_usd")),
         stop_hooks=fired,
+        session=session if isinstance(session, str) else "",
     )
 
 
@@ -401,44 +438,156 @@ def refused(work: Work, problem: str) -> Record:
     )
 
 
+def snapshot(root: Path, start: str) -> Snapshot:
+    return Snapshot(
+        gitio.commit_of(root, "HEAD"),
+        gitio.changed_worktree(root),
+        review.worktree(root, start).diff,
+        unresolved_text(root),
+    )
+
+
+def feedback(asked: Job, found: review.Review) -> str:
+    return (
+        f"別のモデル({found.agent})のレビューで以下の指摘があった。正しい指摘は直して commit する。"
+        "誤りだと判断した指摘は直さず、その理由を最後の報告に書く。\n\n"
+        f"## 指摘\n\n{found.text}\n\n## 元の作業の指示\n\n{asked.text}\n"
+    )
+
+
+def first_words(settings: RunSettings, override: str) -> list[str]:
+    words = command(settings, override)
+    resumable = settings.review_agent and not override and not settings.command
+    return [word for word in words if word != NOT_KEPT] if resumable else words
+
+
+def again(settings: RunSettings, override: str, first: Stream, kept: bool) -> list[str]:
+    left = max(settings.max_budget_usd - (first.cost_usd or 0), LEAST_BUDGET)
+    words = first_words(replace(settings, max_budget_usd=left), override)
+    return [*words, RESUME, first.session] if kept else words
+
+
+def together(first: Stream, second: Stream, kept: bool) -> Stream:
+    turns = None if first.turns is None or second.turns is None else first.turns + second.turns
+    if kept:
+        return replace(first, turns=turns, tokens=second.tokens, cost_usd=second.cost_usd)
+    tokens = None if first.tokens is None or second.tokens is None else first.tokens + second.tokens
+    cost = None if first.cost_usd is None or second.cost_usd is None else first.cost_usd + second.cost_usd
+    return replace(first, turns=turns, tokens=tokens, cost_usd=cost)
+
+
+def heard_lines(found: review.Review, changed: bool, said: str) -> tuple[str, ...]:
+    reply = [line for line in said.strip()[:SAID_LIMIT].splitlines() if line.strip()]
+    outcome = (
+        "指摘の後に、差分が変わった(検査をもう一度流した)"
+        if changed
+        else "指摘の後も、差分は変わらなかった(指摘が正しいかは、人が確かめる)"
+    )
+    return (
+        f"{found.agent} の指摘:",
+        *(f"  {line}" for line in found.findings()),
+        f"対応: {outcome}",
+        "実装の側の返答:",
+        *(f"  {line}" for line in reply or [NO_REPLY]),
+    )
+
+
+def hear(
+    root: Path,
+    start: str,
+    asked: Job,
+    settings: RunSettings,
+    reviewing: ReviewSettings,
+    send: Callable[[str], tuple[Stream, str | None]],
+) -> Heard:
+    try:
+        before = snapshot(root, start)
+        found = review.examine(root, review.worktree(root, start), reviewing, settings.review_agent)
+    except gitio.GitError as error:
+        return Heard(warnings=(f"別のモデルのレビューを受けられなかった: {one_line(str(error))}",))
+    if found.code() == 2:
+        return Heard(warnings=(f"別のモデル({found.agent})のレビューを受けられなかった: {one_line(found.text)}",))
+    if found.kind != stop.FOUND:
+        return Heard((f"{found.agent}: 指摘は無い",))
+    stream, stopped = send(feedback(asked, found))
+    warnings = () if stopped is None else (f"指摘を返した実行が、途中で終わった: {stopped}",)
+    try:
+        after = snapshot(root, start)
+    except gitio.GitError:
+        after = None
+    changed = after is None or after.diff != before.diff
+    return Heard(heard_lines(found, changed, stream.said), warnings, after != before, stream)
+
+
+def settle(
+    root: Path,
+    start: str,
+    before: str,
+    checker: Sequence[str],
+    env: dict[str, str],
+    timeout: float,
+    stopped: str | None,
+) -> Settled:
+    changed, unresolved, wording, end = tuple[str, ...](), tuple[str, ...](), tuple[str, ...](), ""
+    try:
+        end = gitio.commit_of(root, "HEAD")
+        unresolved = newly_unresolved(before, unresolved_text(root))
+        changed = gitio.changed_against(root, start)
+        wording = glossary_changes(root, start, changed)
+        found = (
+            judge(root, start, changed, checker, env, timeout, unresolved)
+            if stopped is None
+            else Finding(RUNNING, stopped)
+        )
+    except (gitio.GitError, OSError) as error:
+        found = Finding(RUNNING, one_line(f"{stopped or '実行の後に、リポジトリを読めない'}: {error}"))
+    return Settled(found, end, changed, unresolved, wording)
+
+
 def perform(work: Work, tree: Path, env: dict[str, str]) -> Record:
     start, settings = work.start, work.settings
     before = unresolved_text(tree)
     ended = execute(work.arguments, tree, env, work.asked.text, settings.timeout, settings.isolate)
     stream = read(ended.out)
     stopped = trouble(ended, stream, settings, work.standard)
-    changed, unresolved, wording, end = tuple[str, ...](), tuple[str, ...](), tuple[str, ...](), ""
-    try:
-        end = gitio.commit_of(tree, "HEAD")
-        unresolved = newly_unresolved(before, unresolved_text(tree))
-        changed = gitio.changed_against(tree, start)
-        wording = glossary_changes(tree, start, changed)
-        found = (
-            judge(tree, start, changed, work.checker, env, settings.check_timeout, unresolved)
-            if stopped is None
-            else Finding(RUNNING, stopped)
+    kept = work.standard and bool(stream.session)
+
+    def reply(text: str) -> tuple[Stream, str | None]:
+        told = execute(
+            again(settings, work.override, stream, kept), tree, env, text, settings.timeout, settings.isolate
         )
-    except (gitio.GitError, OSError) as error:
-        found = Finding(RUNNING, one_line(f"{stopped or '実行の後に、リポジトリを読めない'}: {error}"))
+        found = read(told.out)
+        spending = replace(found, cost_usd=together(stream, found, kept).cost_usd)
+        return found, trouble(told, spending, settings, work.standard)
+
+    outcome = settle(tree, start, before, work.checker, env, settings.check_timeout, stopped)
+    heard = Heard()
+    if outcome.found.stopped_at is None and settings.review_agent:
+        heard = hear(tree, start, work.asked, settings, work.reviewing, reply)
+        if heard.moved:
+            outcome = settle(tree, start, before, work.checker, env, settings.check_timeout, None)
+    total = stream if heard.stream is None else together(stream, heard.stream, kept)
+    same = work.standard and settings.review_agent == agents.CLAUDE and bool(heard.lines)
     return Record(
         at=work.at,
         name=work.asked.name,
-        ok=found.stopped_at is None,
-        stopped_at=found.stopped_at,
-        reason=found.reason,
+        ok=outcome.found.stopped_at is None,
+        stopped_at=outcome.found.stopped_at,
+        reason=outcome.found.reason,
         start_commit=start,
-        end_commit=end,
+        end_commit=outcome.end,
         seconds=spent(work.began, time.monotonic()),
-        failed_checks=found.checked.failed,
-        details=found.checked.details,
-        changed=changed,
-        unresolved=unresolved,
-        warnings=notes(stream, work.standard),
-        turns=stream.turns,
-        tokens=stream.tokens,
-        cost_usd=stream.cost_usd,
+        failed_checks=outcome.found.checked.failed,
+        details=outcome.found.checked.details,
+        changed=outcome.changed,
+        unresolved=outcome.unresolved,
+        warnings=(*notes(total, work.standard), *heard.warnings, *((SAME_MODEL,) if same else ())),
+        turns=total.turns,
+        tokens=total.tokens,
+        cost_usd=total.cost_usd,
         said=stream.said.strip()[:SAID_LIMIT],
-        glossary=wording,
+        glossary=outcome.wording,
+        review=heard.lines,
     )
 
 
@@ -508,14 +657,23 @@ def separated(work: Work, env: dict[str, str], branch: str | None) -> Record:
     return settled(record, place, tip, (*ahead, *lost), left)
 
 
-def run(root: Path, asked: Job, settings: RunSettings, checker: Sequence[str], branch: str | None = None) -> Record:
+def run(
+    root: Path,
+    asked: Job,
+    settings: RunSettings,
+    checker: Sequence[str],
+    branch: str | None = None,
+    reviewing: ReviewSettings = USUAL_REVIEW,
+) -> Record:
     began = time.monotonic()
     at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     override = os.environ.get(COMMAND_VARIABLE, "")
-    arguments = command(settings, override)
+    arguments = first_words(settings, override)
     standard = not override and not settings.command
+    if settings.review_agent:
+        review.reviewer(reviewing, settings.review_agent)
     start = gitio.commit_of(root, "HEAD")
-    work = Work(root, asked, settings, checker, arguments, standard, start, at, began)
+    work = Work(root, asked, settings, checker, arguments, override, standard, start, at, began, reviewing)
     problem = systemd.problem(settings.isolate)
     if problem is not None:
         return refused(work, problem)

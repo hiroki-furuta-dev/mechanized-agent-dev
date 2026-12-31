@@ -32,6 +32,14 @@ class RunSettings:
     notify_always: bool = False
     worktree: bool = False
     isolate: str = NO_ISOLATION
+    review_agent: str = ""
+
+
+@dataclass(frozen=True)
+class ReviewSettings:
+    agent: str = "codex"
+    command: tuple[str, ...] = ()
+    timeout: float = 300.0
 
 
 @dataclass(frozen=True)
@@ -45,6 +53,7 @@ class Config:
     unchecked: tuple[str, ...] = ()
     remote: tuple[Remote, ...] = ()
     run: RunSettings = RunSettings()
+    review: ReviewSettings = ReviewSettings()
 
 
 @dataclass(frozen=True)

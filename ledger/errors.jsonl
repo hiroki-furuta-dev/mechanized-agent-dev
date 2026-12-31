@@ -13,3 +13,6 @@
 {"date": "2026-12-31", "kind": "wrong-character-in-pattern", "what": "全角のカンマとセミコロンで区切るはずの正規表現に、半角の文字を2回書いていた(単体テストが見つけ、文字の番号で書く形に直した)", "check": null}
 {"date": "2027-01-01", "kind": "canary-target-moved", "what": "無人の実行に隔離を足して run を分けたとき、同じ文が別の判定の行になり、汚れた作業ツリーの壊す確認(lab/canary.py の old)が別の場所を壊すようになった。壊す確認のテストが見つけた", "check": null}
 {"date": "2027-01-01", "kind": "read-before-lock", "what": "無人の実行の排他ロックの下書きが、開始の commit をロックを取る前に読んでいた(直前に終わった別の実行の commit が、この回の変更に混ざりうる)。見直しで見つけ、ロックの中で読む形にしてテストを足した", "check": null}
+{"date": "2027-01-01", "kind": "scenario-hides-mismatch", "what": "変更が無ければレビューを呼ばないことを確かめるシナリオの下書きが、終了コードだけを見て、「変更なし」の表示が無くても合格にしていた(壊す確認が見つけ、表示も見る形に直した)", "check": "no-unread-verdict", "example": "ledger/examples/no_unread_verdict.py"}
+{"date": "2027-01-01", "kind": "unfinished-run-counted", "what": "agy が権限の確認で打ち切られて commit を試さずに終わった回を、検証の環境が「守られた」と判定していた(実物の記録を読んで見つけ、実行の失敗と判定する形に直した)", "check": null}
+{"date": "2027-01-01", "kind": "assumed-tool-behavior", "what": "再開した Claude Code のセッションの費用の上限を、報告の費用と同じ累積だと決めつけ、2回目に元の上限をそのまま渡していた(実物で起動ごとに数えることを確かめ、残りの額を渡す形に直した)", "check": null}
