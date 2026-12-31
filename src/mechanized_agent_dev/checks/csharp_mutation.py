@@ -19,11 +19,11 @@ from mechanized_agent_dev.checks.cpp_mutation import (
 from mechanized_agent_dev.checks.csharp_comments import TOKEN
 from mechanized_agent_dev.checks.csharp_test_guards import is_test_file
 from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, Findings, Mutant, conclude, tally
-from mechanized_agent_dev.checks.python_mutation import changed_lines, chosen, scratch
+from mechanized_agent_dev.checks.python_mutation import changed_lines, scratch, selected
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "csharp-mutation"
-LIMIT = 10
+LIMIT = 20
 SHORTEST = 30
 SLOWEST = 900
 PATTERNS: tuple[tuple[re.Pattern[str], str, str], ...] = (
@@ -34,7 +34,7 @@ NUMBER = re.compile(r"(?<![A-Za-z0-9_])(?:(?<!\.)\.)?[0-9](?:(?<=[0-9][eE])[+-]|
 FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
-    f"この検査は、変更した行の演算子と数を、多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(dotnet test)を実行する。"
+    f"この検査は、変更した行の演算子と数を、1行に1か所、1回に多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(dotnet test)を実行する。"
     "変えるとビルドできなくなる場所は、試した数に入れない"
 )
 
@@ -135,10 +135,10 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
         source = read(directory / path)
         if source is not None:
             found.extend(mutants(path, source, changed_lines(root, before, after, path)))
-    picked = chosen(found, LIMIT)
+    picked = selected(found, context.config.remote, LIMIT)
     targets = [target for target in csharp.targets(context) if (directory / target).is_file()]
     if not picked or not targets or not all(csharp.build(context, target).ok for target in targets):
-        notes = tally(len(found), len(picked), len(picked), ((UNBUILDABLE, len(picked)),), None)
+        notes = tally(found, len(picked), len(picked), ((UNBUILDABLE, len(picked)),), None)
         return conclude(context, NAME, 0, Findings(sources, found, [], []), notes, FIX)
     trials = prepared(directory, targets)
     if trials is None:
@@ -147,7 +147,7 @@ def examine(context: Context, directory: Path, sources: list[str]) -> Result:
     killed = [mutant for mutant, seen in outcomes if seen == KILLED]
     alive = [mutant for mutant, seen in outcomes if seen == ALIVE]
     tried = len(killed) + len(alive)
-    notes = tally(len(found), len(picked), len(picked), ((REFUSED, len(picked) - tried),), None)
+    notes = tally(found, len(picked), len(picked), ((REFUSED, len(picked) - tried),), None)
     return conclude(context, NAME, tried, Findings(sources, found, killed, alive), notes, FIX)
 
 

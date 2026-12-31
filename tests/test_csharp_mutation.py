@@ -20,9 +20,22 @@ SOLUTION = "core/Demo.sln"
 OTHER = "core2/Other.sln"
 SOURCE = "core/Scale/Scaler.cs"
 TEST = "core/Scale.Tests/ScalerTests.cs"
+SPLIT_SOURCE = scenarios.SOURCE.replace(
+    scenarios.BODY,
+    scenarios.BODY + "\n    public static int Bounded(int value)\n    {\n        if (value > 100)\n        {\n"
+    "            return 100;\n        }\n        return value + 0;\n    }\n",
+)
+SPLIT_NOTE = "変え方の候補 5 件: 試した 3、試していない 2(同じ行のほかの変異 2)"
+REFUSED_NOTE = "変え方の候補 5 件: 試した 2、試していない 3(同じ行のほかの変異 2、変えるとビルドできない 1)"
+UNBUILDABLE_NOTE = (
+    "変え方の候補 5 件: 試した 0、試していない 5(同じ行のほかの変異 2、変える前のコードをビルドできない 3)"
+)
+PLACES = [f"{SOURCE}:{line} 100 を 101 に変えた" for line in (9, 11)]
 NAMING = scenarios.SOURCE.replace(
     scenarios.BODY,
-    scenarios.BODY + "\n    public static int Rank(int value) => value switch { 1 => 7, 2 => 8, _ => value };\n",
+    scenarios.BODY + "\n    public static int Rank(int value)\n    {\n        switch (value)\n        {\n"
+    "            case 1:\n                return 7;\n            case 2:\n                return 8;\n"
+    "            default:\n                return value;\n        }\n    }\n",
 )
 NAMING_TEST = scenarios.HALF_TEST.replace(
     "    public void HalfRoundsDown() => Assert.Equal(4, Scaler.Half(9));\n",
@@ -251,15 +264,13 @@ def faked(
 def test_places_that_live_fail_and_places_that_do_not_build_are_not_counted(
     sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    files = {SOURCE: scenarios.BOUNDED_SOURCE}
-    asked = faked(monkeypatch, {"> を <= に変えた": UNBUILT})
-    assert judged(sharp, files) == Result(
-        "csharp-mutation", True, 2, ("変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)",)
-    )
+    files = {SOURCE: SPLIT_SOURCE}
+    asked = faked(monkeypatch, {"0 を 1 に変えた": UNBUILT})
+    assert judged(sharp, files) == Result("csharp-mutation", True, 2, (REFUSED_NOTE,))
     assert asked == [SOLUTION]
     faked(monkeypatch, {"100 を 101 に変えた": ALIVE})
-    message = f"コードを変えてもテストが落ちない: {SOURCE}:7 100 を 101 に変えた"
-    expected = Result("csharp-mutation", False, 3, (message, message, mutation.FIX))
+    messages = [f"コードを変えてもテストが落ちない: {place}" for place in PLACES]
+    expected = Result("csharp-mutation", False, 3, (*messages, SPLIT_NOTE, mutation.FIX))
     assert judged(sharp, files) == expected
     sharp.must("git", "add", "-A")
     assert judged(sharp, files, after="index") == expected
@@ -270,22 +281,20 @@ def test_places_that_live_fail_and_places_that_do_not_build_are_not_counted(
 def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(
     sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    sharp.write(SOURCE, scenarios.BOUNDED_SOURCE)
+    sharp.write(SOURCE, SPLIT_SOURCE)
     given = context(sharp, SOURCE)
     remote = Remote("engine", ("core/",), "engine.json", (SOURCE,))
     entrusting = replace(given, config=replace(given.config, remote=(remote,)))
-    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 3 件、試した "
-    note = "変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)"
-    place = f"{SOURCE}:7 100 を 101 に変えた"
-    faked(monkeypatch, {"> を <= に変えた": UNBUILT, "100 を 101 に変えた": ALIVE})
+    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 5 件、試した "
+    faked(monkeypatch, {"0 を 1 に変えた": UNBUILT, "100 を 101 に変えた": ALIVE})
     assert mutation.run(entrusting) == Result(
         "csharp-mutation",
         True,
         2,
         (
-            f"{counts}2 件、生き残り 2 件。別の機械(engine)に任せた: {place}、{place}"
+            f"{counts}2 件、生き残り 2 件。別の機械(engine)に任せた: {PLACES[0]}、{PLACES[1]}"
             "(値を変えると気づくかは確かめていない)",
-            note,
+            REFUSED_NOTE,
         ),
     )
     faked(monkeypatch, {"100 を 101 に変えた": ALIVE})
@@ -294,19 +303,21 @@ def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(
         False,
         3,
         (
-            *(f"コードを変えてもテストが落ちない: {place}",) * 2,
+            *(f"コードを変えてもテストが落ちない: {place}" for place in PLACES),
             f"{counts}3 件、生き残り 2 件。手元のテストが 1 件を落とした(手元で確かめられる)ので、任せずに不合格にする",
+            SPLIT_NOTE,
             ENTRUSTED_FIX,
         ),
     )
     faked(monkeypatch, {}, strict=False)
-    unbuildable = "変え方の候補 3 件: 試した 0、試していない 3(変える前のコードをビルドできない 3)"
-    assert mutation.run(entrusting) == Result("csharp-mutation", True, 0, (f"{counts}0 件、生き残り 0 件", unbuildable))
+    assert mutation.run(entrusting) == Result(
+        "csharp-mutation", True, 0, (f"{counts}0 件、生き残り 0 件", UNBUILDABLE_NOTE)
+    )
 
 
 def test_the_committed_text_is_read_for_a_commit(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     base = sharp.head()
-    sharp.write(SOURCE, scenarios.BOUNDED_SOURCE)
+    sharp.write(SOURCE, SPLIT_SOURCE)
     sharp.must("git", "commit", "-q", "--no-verify", "-a", "-m", "bounded")
     sharp.write(SOURCE, scenarios.SOURCE)
     faked(monkeypatch, {})
@@ -314,21 +325,20 @@ def test_the_committed_text_is_read_for_a_commit(sharp: lab.Repo, monkeypatch: p
     found = Context(
         sharp.path, settings, (SOURCE,), False, frozenset(), before_ref=base, after="head", language="csharp"
     )
-    assert mutation.run(found) == Result("csharp-mutation", True, 3)
+    assert mutation.run(found) == Result("csharp-mutation", True, 3, (SPLIT_NOTE,))
 
 
 def test_a_copy_whose_tests_do_not_pass_fails_and_says_why(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
-    files = {SOURCE: scenarios.BOUNDED_SOURCE}
+    files = {SOURCE: SPLIT_SOURCE}
     faked(monkeypatch, {}, sound=False)
     assert judged(sharp, files) == Result("csharp-mutation", False, 0, (unsound("dotnet-test"),))
 
 
 def test_changes_that_cannot_be_examined_pass_with_zero(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
     nothing = Result("csharp-mutation", True, 0)
-    files = {SOURCE: scenarios.BOUNDED_SOURCE}
-    unbuildable = "変え方の候補 3 件: 試した 0、試していない 3(変える前のコードをビルドできない 3)"
+    files = {SOURCE: SPLIT_SOURCE}
     asked = faked(monkeypatch, {}, strict=False)
-    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (unbuildable,))
+    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (UNBUILDABLE_NOTE,))
     faked(monkeypatch, {})
     assert judged(sharp, {TEST: scenarios.BOUNDED_TEST}) == nothing
     assert judged(sharp, {SOURCE: scenarios.NAMED_SOURCE}) == nothing
@@ -353,7 +363,7 @@ def test_changes_that_cannot_be_examined_pass_with_zero(sharp: lab.Repo, monkeyp
         assert judged(sharp, files) == nothing
     for path in (SOLUTION, "core/Scale/Scale.csproj", "core/Scale.Tests/Scale.Tests.csproj"):
         (sharp.path / path).unlink()
-    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (unbuildable,)) and asked == []
+    assert judged(sharp, files) == Result("csharp-mutation", True, 0, (UNBUILDABLE_NOTE,)) and asked == []
 
 
 def test_a_place_the_compiler_refuses_is_not_counted_by_the_real_tool(sharp: lab.Repo) -> None:
@@ -363,15 +373,15 @@ def test_a_place_the_compiler_refuses_is_not_counted_by_the_real_tool(sharp: lab
 
 
 def test_places_over_the_limit_are_counted(sharp: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
-    more = "".join(f"\n    public static int More{index}() => {index};\n" for index in range(12))
+    more = "".join(f"\n    public static int More{index}() => {index};\n" for index in range(22))
     faked(monkeypatch, {"0 を 1 に変えた": ALIVE})
     found = judged(sharp, {SOURCE: scenarios.SOURCE.replace(scenarios.BODY, scenarios.BODY + more)})
-    assert (found.ok, found.count) == (False, 10) and found.messages[1:] == (
-        "変え方の候補 12 件: 試した 10、試していない 2(1回に試す数の上限を超えた 2)",
+    assert (found.ok, found.count) == (False, 20) and found.messages[1:] == (
+        "変え方の候補 22 件: 試した 20、試していない 2(1回に試す数の上限を超えた 2)",
         mutation.FIX,
     )
 
 
 def test_the_csharp_kit_has_every_kind_of_check() -> None:
     assert checks.CSHARP.checks()["csharp-mutation"] is mutation.run
-    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == [] and mutation.LIMIT == 10
+    assert [slot.kind for slot in checks.CSHARP.slots if slot.absent] == [] and mutation.LIMIT == 20

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from lab import mutation as spread
 from lab import repo as lab
 from lab import stop as scenarios
 from mechanized_agent_dev import checks, config, parts, passed, tools
@@ -23,6 +24,7 @@ def committed(repo: lab.Repo) -> str:
     repo.must("git", "commit", "-q", "--no-verify", "-m", "tests")
     start = repo.head()
     scenarios.good(repo)
+    repo.write("calc.py", spread.SPREAD_MODULE)
     repo.must("git", "add", "-A")
     repo.must("git", "commit", "-q", "--no-verify", "-m", "work")
     return start
@@ -49,7 +51,8 @@ def test_all_parts_together_run_every_test_once_and_the_second_stage_accepts_the
         [
             "ok parts 6件",
             "ok mutation 1件",
-            f"    変え方の候補は全体で 3 件。この分({index}/3)に割り当てた 1 件: 試した 1、試していない 0",
+            f"    変え方の候補は全体で 4 件。この分({index}/3)に割り当てた 1 件: 試した 1、試していない 0"
+            "。同じ行のほかの変異 1 件は、どの分でも試していない",
             "合格",
         ]
         for index in range(3)

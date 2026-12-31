@@ -13,6 +13,8 @@ class Remote:
     inputs: tuple[str, ...]
     result: str
     mutation: tuple[str, ...] = ()
+    mutation_verify: bool = False
+    mutation_timeout: float = 300.0
 
 
 @dataclass(frozen=True)

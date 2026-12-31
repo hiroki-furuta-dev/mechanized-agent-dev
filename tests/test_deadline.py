@@ -232,7 +232,7 @@ def test_since_covers_commits_and_the_worktree_like_the_stop_check(bare: lab.Rep
     assert bare.mad("check").returncode == 0
     assert passed.key(bare.path, start) not in passed.recorded(bare.path)
     found = bare.mad("check", "--since", start)
-    assert found.returncode == 1 and "NG protected" in found.stdout and "ok mutation 3件" in found.stdout
+    assert found.returncode == 1 and "NG protected" in found.stdout and "ok mutation 1件" in found.stdout
     bare.write("pyproject.toml", before)
     assert bare.mad("check", "--since", start).returncode == 0
     assert passed.key(bare.path, start) in passed.recorded(bare.path)

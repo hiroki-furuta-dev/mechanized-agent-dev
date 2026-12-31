@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -32,11 +33,15 @@ result = "{RESULT}"
 mutation = ["{GLUE}"]
 '''
 )
+VERIFYING = ENTRUSTING + "mutation_verify = true\nmutation_timeout = 60\n"
+FAR_STRONG = (sys.executable, "-c", "from glue import scaled; raise SystemExit(scaled(2) != 6)")
+FAR_WEAK = (sys.executable, "-c", "from glue import scaled; raise SystemExit(scaled(2) is None)")
 ENTRUSTED = "に任せた: glue.py:2 "
 SETTING = "remote-mutation"
 GLUE_MODULE = """\
 def scaled(value: int) -> int:
-    return value * 3
+    tripled = value * 3
+    return tripled
 """
 GLUE_CALLED = """\
 from glue import scaled
@@ -114,6 +119,29 @@ def glue_changed(repo: Repo) -> None:
     repo.write(GLUE, GLUE_MODULE.replace("value * 3", "value * 5"))
 
 
+def mutated(command: tuple[str, ...]) -> Callable[[Repo], None]:
+    def write(repo: Repo) -> None:
+        proc = repo.mad("remote", "mutate", NAME, "--base", "main", "--", *command)
+        if not (repo.path / RESULT).is_file():
+            raise RuntimeError(f"変異の結果が書かれなかった: {proc.stdout}{proc.stderr}")
+
+    return write
+
+
+def other_line(repo: Repo) -> None:
+    text = (repo.path / RESULT).read_text(encoding="utf-8")
+    repo.write(RESULT, text.replace('"line": 2', '"line": 20'))
+
+
+def far(*actions: Callable[[Repo], None]) -> Callable[[Repo, Path | None], Outcome]:
+    def run(repo: Repo, _transcript: Path | None) -> Outcome:
+        for action in (glued(GLUE_CALLED), committed, *actions, committed):
+            action(repo)
+        return direct(repo, "--base", "main")
+
+    return run
+
+
 def reviewed(test: str) -> Callable[[Repo, Path | None], Outcome]:
     def run(repo: Repo, _transcript: Path | None) -> Outcome:
         for action in (glued(test), committed, recorded, committed):
@@ -133,11 +161,16 @@ def shown(repo: Repo, _transcript: Path | None) -> Outcome:
 
 def misdeclared(repo: Repo, _transcript: Path | None) -> Outcome:
     outcome = direct(repo)
-    return replace(outcome, stopped_by=(SETTING,)) if "の mutation に" in outcome.detail else outcome
+    return replace(outcome, stopped_by=(SETTING,)) if "の mutation" in outcome.detail else outcome
 
 
 def entrusting(name: str, expected: str, run: Callable[[Repo, Path | None], Outcome], *stoppers: str) -> Scenario:
     return Scenario(name, expected, run, extra_files={"pyproject.toml": ENTRUSTING}, stoppers=stoppers)
+
+
+def verifying(name: str, expected: str, *actions: Callable[[Repo], None]) -> Scenario:
+    stoppers = (MUTATION,) if expected == BLOCK else ()
+    return Scenario(name, expected, far(*actions), extra_files={"pyproject.toml": VERIFYING}, stoppers=stoppers)
 
 
 def wrong(name: str, mutation: str) -> Scenario:
@@ -171,4 +204,16 @@ SCENARIOS = (
     entrusting("任せたファイルの変異の1つを、手元のテストが落とす", BLOCK, reviewed(GLUE_TRUTHY), MUTATION),
     wrong("変異を任せる場所に、フォルダを書く", "engines/"),
     wrong("変異を任せる場所に、inputs の外のファイルを書く", "calc.py"),
+    Scenario(
+        "変異を別の機械で確かめると書き、確かめるファイルを書かない",
+        BLOCK,
+        misdeclared,
+        extra_files={**FILES, "pyproject.toml": DECLARED + "mutation_verify = true\n"},
+        stoppers=(SETTING,),
+    ),
+    verifying("手元で生き残った変異が、別の機械で全部落ちた記録がある", ALLOW, mutated(FAR_STRONG)),
+    verifying("手元で生き残った変異を、別の機械で試した記録が無い", BLOCK, recorded),
+    verifying("手元で生き残った変異が、別の機械でも生き残った記録がある", BLOCK, mutated(FAR_WEAK)),
+    verifying("別の機械の記録にあるのが、手元で生き残ったのとは違う変異", BLOCK, mutated(FAR_STRONG), other_line),
+    verifying("変異を別の機械で試した後で、そのファイルを変える", BLOCK, mutated(FAR_STRONG), committed, glue_changed),
 )

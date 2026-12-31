@@ -6,11 +6,11 @@ from mechanized_agent_dev import cpp, gitio, scope, tools
 from mechanized_agent_dev.checks.cpp_comments import TOKEN
 from mechanized_agent_dev.checks.cpp_test_guards import is_test_file
 from mechanized_agent_dev.checks.mutation_tally import REFUSED, UNBUILDABLE, Findings, Mutant, conclude, tally
-from mechanized_agent_dev.checks.python_mutation import changed_lines, chosen, scratch
+from mechanized_agent_dev.checks.python_mutation import changed_lines, scratch, selected
 from mechanized_agent_dev.model import Context, Result
 
 NAME = "cpp-mutation"
-LIMIT = 10
+LIMIT = 20
 SHORTEST = 10
 KILLED = "killed"
 ALIVE = "alive"
@@ -35,7 +35,7 @@ WHOLE = re.compile(r"[0-9]+")
 FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
-    f"この検査は、変更した行の演算子と数を、多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(ctest)を実行する。"
+    f"この検査は、変更した行の演算子と数を、1行に1か所、1回に多くて {LIMIT} か所、1か所ずつ変えてビルドし、テスト(ctest)を実行する。"
     "変えるとビルドできなくなる場所は、試した数に入れない"
 )
 
@@ -161,7 +161,7 @@ def run(context: Context) -> Result:
             if target.is_file():
                 lines = changed_lines(root, before, after, path)
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
-        picked = chosen(found, LIMIT)
+        picked = selected(found, context.config.remote, LIMIT)
         for home in cpp.projects(context):
             mine = sum(inside(mutant.path, home) for mutant in picked)
             if not mine or not cpp.build(context, home).ok:
@@ -174,5 +174,5 @@ def run(context: Context) -> Result:
             alive.extend(seen[1])
     tried = len(killed) + len(alive)
     reasons = ((REFUSED, judged - tried), (UNBUILDABLE, len(picked) - judged))
-    notes = tally(len(found), len(picked), len(picked), reasons, None)
+    notes = tally(found, len(picked), len(picked), reasons, None)
     return conclude(context, NAME, tried, Findings(sources, found, killed, alive), notes, FIX)

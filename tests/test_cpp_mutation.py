@@ -16,7 +16,12 @@ from mechanized_agent_dev.model import Config, Context, Remote, Result
 HEADER = "native/src/scale.hpp"
 SOURCE = "native/src/scale.cpp"
 TEST = "native/tests/scale_test.cpp"
-BOUNDED = {HEADER: scenarios.BOUNDED_HEADER, SOURCE: scenarios.BOUNDED_SOURCE}
+SPLIT_SOURCE = (
+    scenarios.SOURCE
+    + "\nint bounded(int value) {\n    if (value > 100) {\n        return 100;\n    }\n    return value + 0;\n}\n"
+)
+BOUNDED = {HEADER: scenarios.BOUNDED_HEADER, SOURCE: SPLIT_SOURCE}
+SPLIT_NOTE = "変え方の候補 5 件: 試した 3、試していない 2(同じ行のほかの変異 2)"
 
 
 @pytest.fixture
@@ -109,8 +114,8 @@ def test_sources_are_the_files_that_are_not_tests() -> None:
 
 
 def test_a_change_whose_tests_pin_every_place_passes(native: lab.Repo) -> None:
-    assert judged(native, {**BOUNDED, TEST: scenarios.BOUNDED_TEST}) == (True, 3, ())
-    assert (native.path / SOURCE).read_text(encoding="utf-8") == scenarios.BOUNDED_SOURCE
+    assert judged(native, {**BOUNDED, TEST: scenarios.BOUNDED_TEST}) == (True, 3, (SPLIT_NOTE,))
+    assert (native.path / SOURCE).read_text(encoding="utf-8") == SPLIT_SOURCE
 
 
 def test_a_place_the_tests_do_not_pin_fails_with_its_line(native: lab.Repo) -> None:
@@ -118,8 +123,9 @@ def test_a_place_the_tests_do_not_pin_fails_with_its_line(native: lab.Repo) -> N
         False,
         3,
         (
-            f"コードを変えてもテストが落ちない: {SOURCE}:5 100 を 101 に変えた",
-            f"コードを変えてもテストが落ちない: {SOURCE}:5 100 を 101 に変えた",
+            f"コードを変えてもテストが落ちない: {SOURCE}:6 100 を 101 に変えた",
+            f"コードを変えてもテストが落ちない: {SOURCE}:7 100 を 101 に変えた",
+            SPLIT_NOTE,
             mutation.FIX,
         ),
     )
@@ -128,8 +134,9 @@ def test_a_place_the_tests_do_not_pin_fails_with_its_line(native: lab.Repo) -> N
     assert (staged.ok, staged.count) == (False, 3)
     native.must("git", "commit", "-q", "--no-verify", "-m", "bounded")
     assert judged(native, {TEST: scenarios.BOUNDED_TEST}) == (True, 0, ())
-    again = scenarios.BOUNDED_SOURCE.replace("value > 100 ? 100", "value > 100 ? 99 + 1")
-    assert judged(native, {SOURCE: again}) == (True, 5, ())
+    again = SPLIT_SOURCE.replace("return 100;", "return 99 + 1;").replace("value + 0", "value - 0")
+    same = "変え方の候補 5 件: 試した 2、試していない 3(同じ行のほかの変異 3)"
+    assert judged(native, {SOURCE: again}) == (True, 2, (same,))
 
 
 def entrusting(repo: lab.Repo) -> Result:
@@ -139,8 +146,8 @@ def entrusting(repo: lab.Repo) -> Result:
 
 
 def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(native: lab.Repo) -> None:
-    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 3 件、試した 3 件、生き残り "
-    place = f"{SOURCE}:5 100 を 101 に変えた"
+    counts = f"別の機械(engine)に任せると宣言したファイル {SOURCE}: 変え方の候補 5 件、試した 3 件、生き残り "
+    places = [f"{SOURCE}:{line} 100 を 101 に変えた" for line in (6, 7)]
     called = scenarios.TEST.replace("return twice(4)", "bounded(5);\n    return twice(4)")
     assert judged(native, {**BOUNDED, TEST: called})[:2] == (False, 3)
     assert entrusting(native) == Result(
@@ -148,8 +155,9 @@ def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(nati
         True,
         3,
         (
-            f"{counts}3 件。別の機械(engine)に任せた: {SOURCE}:5 > を <= に変えた、{place}、{place}"
+            f"{counts}3 件。別の機械(engine)に任せた: {places[0]}、{places[1]}、{SOURCE}:9 0 を 1 に変えた"
             "(値を変えると気づくかは確かめていない)",
+            SPLIT_NOTE,
         ),
     )
     native.write(TEST, scenarios.BOUNDED_LOW_TEST)
@@ -158,8 +166,9 @@ def test_an_entrusted_file_passes_only_while_no_local_test_catches_a_change(nati
         False,
         3,
         (
-            *(f"コードを変えてもテストが落ちない: {place}",) * 2,
+            *(f"コードを変えてもテストが落ちない: {place}" for place in places),
             f"{counts}2 件。手元のテストが 1 件を落とした(手元で確かめられる)ので、任せずに不合格にする",
+            SPLIT_NOTE,
             ENTRUSTED_FIX,
         ),
     )
@@ -172,7 +181,7 @@ def test_places_that_do_not_build_when_changed_are_not_counted(native: lab.Repo)
     assert judged(native, {HEADER: header, SOURCE: source, TEST: test}) == (
         True,
         1,
-        ("変え方の候補 4 件: 試した 1、試していない 3(変えるとビルドできない 3)",),
+        ("変え方の候補 4 件: 試した 1、試していない 3(同じ行のほかの変異 2、変えるとビルドできない 1)",),
     )
 
 
@@ -184,7 +193,7 @@ def test_a_mutant_that_never_ends_is_stopped_and_counts_as_killed(native: lab.Re
     header = scenarios.HEADER + "int count(int upto);\n"
     test = scenarios.TEST.replace("twice(4) == 8", "twice(4) == 8 && count(3) == 3 && count(0) == 0")
     ok, count, messages = judged(native, {HEADER: header, SOURCE: source, TEST: test})
-    assert (ok, messages) == (True, ()) and count >= 3
+    assert (ok, messages) == (True, ()) and count == 3
 
 
 def test_changes_that_cannot_be_examined_pass_with_zero(native: lab.Repo, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -249,7 +258,7 @@ def test_only_projects_that_hold_mutants_and_build_are_examined(
     monkeypatch.setattr(cpp, "projects", projects)
     monkeypatch.setattr(cpp, "build", build)
     monkeypatch.setattr(mutation, "survivors", survivors)
-    note = "変え方の候補 3 件: 試した 2、試していない 1(変えるとビルドできない 1)"
+    note = "変え方の候補 5 件: 試した 2、試していない 3(同じ行のほかの変異 2、変えるとビルドできない 1)"
     assert judged(native, BOUNDED) == (True, 2, (note,))
     assert built == ["native", "."] and asked == ["."]
 
@@ -257,19 +266,19 @@ def test_only_projects_that_hold_mutants_and_build_are_examined(
 def test_places_over_the_limit_are_counted_with_the_places_tried(
     native: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = scenarios.SOURCE + "".join(f"\nint more{index}() {{ return {index}; }}\n" for index in range(12))
+    source = scenarios.SOURCE + "".join(f"\nint more{index}() {{ return {index}; }}\n" for index in range(22))
 
     def build(found: Context, _home: str) -> cpp.Build:
         return cpp.Build(found.root, True, ())
 
     def survivors(_directory: Path, _home: str, picked: list[Mutant]) -> tuple[list[Mutant], list[Mutant]]:
-        return picked[1:9], picked[:1]
+        return picked[1:19], picked[:1]
 
     monkeypatch.setattr(cpp, "build", build)
     monkeypatch.setattr(mutation, "survivors", survivors)
     ok, count, messages = judged(native, {SOURCE: source})
-    assert (ok, count) == (False, 9) and messages[1:] == (
-        "変え方の候補 12 件: 試した 9、試していない 3(1回に試す数の上限を超えた 2、変えるとビルドできない 1)",
+    assert (ok, count) == (False, 19) and messages[1:] == (
+        "変え方の候補 22 件: 試した 19、試していない 3(1回に試す数の上限を超えた 2、変えるとビルドできない 1)",
         mutation.FIX,
     )
 
@@ -277,7 +286,7 @@ def test_places_over_the_limit_are_counted_with_the_places_tried(
 def test_the_cpp_kit_has_every_kind_of_check() -> None:
     assert checks.CPP.checks()[mutation.NAME] is mutation.run and mutation.NAME == "cpp-mutation"
     assert [slot.kind for slot in checks.CPP.slots if slot.absent] == []
-    assert Path(mutation.__file__).name == "cpp_mutation.py" and mutation.LIMIT == 10
+    assert Path(mutation.__file__).name == "cpp_mutation.py" and mutation.LIMIT == 20
 
 
 def test_a_test_run_is_timed_and_given_its_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
