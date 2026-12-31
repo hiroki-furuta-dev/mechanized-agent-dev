@@ -9,6 +9,16 @@ MUTATION = "mutation"
 STOPPERS = (MUTATION,)
 TRUTHY_TEST = TRIPLE_TEST.replace("assert triple(2) == 6", "assert triple(2)")
 CALL_ONLY_TEST = TRIPLE_TEST.replace("assert triple(2) == 6", "triple(2)")
+SPREAD_MODULE = (
+    MODULE
+    + """
+
+def triple(value: int) -> int:
+    doubled = value * 2
+    tripled = doubled + value
+    return tripled
+"""
+)
 SIGN_MODULE = (
     MODULE
     + """

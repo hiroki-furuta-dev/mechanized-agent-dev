@@ -1,4 +1,4 @@
-from mechanized_agent_dev import gitio, remote
+from mechanized_agent_dev import remote
 from mechanized_agent_dev.model import Context, Remote, Result
 
 NAME = "remote"
@@ -13,11 +13,9 @@ def problem(context: Context, declared: Remote) -> tuple[int, str | None]:
     record = remote.parse(path.read_text(encoding="utf-8"))
     if record is None or record.name != declared.name:
         return 0, f"{declared.name}: 結果のファイルを読めないか、別の検査の結果になっている({declared.result})。{how}"
-    now = remote.fingerprints(context.root, declared.inputs)
-    stale = sorted(entry for entry in now.keys() | record.inputs.keys() if now.get(entry) != record.inputs.get(entry))
-    unstaged = gitio.unstaged_in(context.root, *declared.inputs) if context.after == "worktree" else ()
-    if stale or unstaged:
-        where = ", ".join(dict.fromkeys((*stale, *unstaged[:5])))
+    moved = remote.moved(context.root, declared, record, context.after == "worktree")
+    if moved:
+        where = ", ".join(moved)
         return record.count, f"{declared.name}: 結果が古い。結果を記録した後に、入力が変わっている: {where}。{how}"
     if not record.ok or record.count <= 0:
         return record.count, (

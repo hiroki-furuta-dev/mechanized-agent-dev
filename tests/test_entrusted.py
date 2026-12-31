@@ -15,7 +15,8 @@ PLAIN = Remote("plain", ("d.py",), "plain.json")
 GLUED = Remote("engine", (GLUE,), "engine.json", (GLUE,))
 FIX = "いつもの直し方"
 NOTE = "件数の内訳"
-GLUE_PLACES = f"{GLUE}:2 戻り値を None に変えた、{GLUE}:2 * を + に変えた、{GLUE}:2 3 を 4 に変えた"
+GLUE_PLACES = f"{GLUE}:2 3 を 4 に変えた、{GLUE}:3 戻り値を None に変えた"
+GLUE_NOTE = "変え方の候補 3 件: 試した 2、試していない 1(同じ行のほかの変異 1)"
 UNCHECKED = "(値を変えると気づくかは確かめていない)"
 
 
@@ -115,9 +116,9 @@ def glued(repo: lab.Repo, test: str, module: str = GLUE_MODULE) -> Context:
 
 def test_python_leaves_an_entrusted_file_that_no_test_catches(bare: lab.Repo) -> None:
     given = glued(bare, GLUE_CALLED)
-    counts = said(GLUE, "engine", "変え方の候補 3 件、試した 3 件、生き残り 3 件")
+    counts = said(GLUE, "engine", "変え方の候補 3 件、試した 2 件、生き残り 2 件")
     assert python_mutation.run(given) == Result(
-        "mutation", True, 3, (f"{counts}。別の機械(engine)に任せた: {GLUE_PLACES}{UNCHECKED}",)
+        "mutation", True, 2, (f"{counts}。別の機械(engine)に任せた: {GLUE_PLACES}{UNCHECKED}", GLUE_NOTE)
     )
     plain = python_mutation.run(replace(given, config=Config("python", ())))
     assert plain.ok is False and len(plain.messages) == 4 and plain.messages[-1] == python_mutation.FIX
@@ -125,12 +126,10 @@ def test_python_leaves_an_entrusted_file_that_no_test_catches(bare: lab.Repo) ->
 
 def test_python_fails_an_entrusted_file_when_one_change_is_caught(bare: lab.Repo) -> None:
     found = python_mutation.run(glued(bare, GLUE_TRUTHY))
-    assert (found.ok, found.count) == (False, 3)
-    assert found.messages[:2] == (
-        f"コードを変えてもテストが落ちない: {GLUE}:2 * を + に変えた",
-        f"コードを変えてもテストが落ちない: {GLUE}:2 3 を 4 に変えた",
-    )
-    assert "手元のテストが 1 件を落とした" in found.messages[2] and found.messages[3:] == (ENTRUSTED_FIX,)
+    assert (found.ok, found.count) == (False, 2)
+    assert found.messages[:1] == (f"コードを変えてもテストが落ちない: {GLUE}:2 3 を 4 に変えた",)
+    assert "手元のテストが 1 件を落とした" in found.messages[1]
+    assert found.messages[2:] == (GLUE_NOTE, ENTRUSTED_FIX)
 
 
 @pytest.mark.parametrize(("test", "verdicts"), [(GLUE_CALLED, [True, True]), (GLUE_TRUTHY, [False, True])])
@@ -139,7 +138,7 @@ def test_python_judges_an_entrusted_file_in_the_same_way_when_divided(
 ) -> None:
     whole = glued(bare, test)
     parts = [python_mutation.run(replace(whole, part=Part(index, 2, Path(), joining=True))) for index in range(2)]
-    assert [found.ok for found in parts] == verdicts and [found.count for found in parts] == [3, 0]
+    assert [found.ok for found in parts] == verdicts and [found.count for found in parts] == [2, 0]
     assert [sum(GLUE in line and "宣言した" in line for line in found.messages) for found in parts] == [1, 0]
 
 

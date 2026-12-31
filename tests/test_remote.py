@@ -19,6 +19,7 @@ JUNIT = '<testsuites><testsuite tests="5" failures="1" errors="1" skipped="1"></
 NONE_PASSED = '<testsuites><testsuite tests="2" failures="2" errors="0" skipped="0"></testsuite></testsuites>'
 WRITE_JUNIT = "import pathlib, sys; pathlib.Path('out.xml').write_text(sys.argv[1])"
 GOOD = remote.Record("engine", True, 3, {"engines/": "abc"}, "c0ffee", "2026-01-01T00:00:00+00:00", "Linux")
+TRIED = remote.Tried("a.py", 2, "x", "abc", True, True)
 
 
 def loaded(tmp_path: Path, body: str) -> Config:
@@ -119,6 +120,37 @@ def test_a_wrong_list_of_entrusted_files_is_rejected_with_the_way_to_fix_it(
     assert word in message and "[tool.mad.remote.engine] の" in message and "直し方" in message
 
 
+VERIFIED = '[tool.mad.remote.engine]\ninputs = ["a/"]\nresult = "r.json"\n'
+
+
+def test_the_way_to_verify_changes_on_the_other_machine_is_read(tmp_path: Path) -> None:
+    files = 'mutation = ["a/x.cs"]\n'
+    plain = Remote("engine", ("a/",), "r.json", ("a/x.cs",))
+    assert (plain.mutation_verify, plain.mutation_timeout) == (False, 300.0)
+    assert loaded(tmp_path, VERIFIED + files).remote == (plain,)
+    found = loaded(tmp_path, VERIFIED + files + "mutation_verify = true\nmutation_timeout = 45")
+    assert found.remote == (replace(plain, mutation_verify=True, mutation_timeout=45.0),)
+    assert loaded(tmp_path, VERIFIED + "mutation_verify = false").remote == (replace(plain, mutation=()),)
+
+
+@pytest.mark.parametrize(
+    ("body", "word"),
+    [
+        ("mutation_verify = true", "mutation にファイルが1つも無い"),
+        ("mutation = []\nmutation_verify = true", "mutation にファイルが1つも無い"),
+        ('mutation = ["a/x.cs"]\nmutation_verify = 1', "mutation_verify が真偽値でない"),
+        ('mutation = ["a/x.cs"]\nmutation_verify = "true"', "mutation_verify が真偽値でない"),
+        ("mutation_timeout = 0", "mutation_timeout が正の数でない"),
+        ("mutation_timeout = -1.5", "mutation_timeout が正の数でない"),
+        ("mutation_timeout = true", "mutation_timeout が正の数でない"),
+        ('mutation_timeout = "60"', "mutation_timeout が正の数でない"),
+    ],
+)
+def test_a_wrong_way_to_verify_is_rejected_with_the_way_to_fix_it(tmp_path: Path, body: str, word: str) -> None:
+    message = rejected(tmp_path, VERIFIED + body)
+    assert word in message and "[tool.mad.remote.engine] の" in message and "直し方" in message
+
+
 def test_a_file_is_entrusted_to_one_remote_check_only(tmp_path: Path) -> None:
     table = '[tool.mad.remote.{0}]\ninputs = ["a/"]\nresult = "{0}.json"\nmutation = ["a/{1}.cs", "a/x.cs"]\n'
     message = rejected(tmp_path, table.format("one", "y") + table.format("two", "z"))
@@ -128,6 +160,47 @@ def test_a_file_is_entrusted_to_one_remote_check_only(tmp_path: Path) -> None:
 def test_a_record_survives_being_written_and_read() -> None:
     text = remote.text_of(GOOD)
     assert remote.parse(text) == GOOD and text.endswith("}\n")
+
+
+def test_the_changes_tried_are_kept_beside_the_result_and_an_old_record_has_none() -> None:
+    assert "mutations" not in remote.text_of(GOOD)
+    for tried in ((), (TRIED, replace(TRIED, line=3, killed=False, timed_out=False))):
+        found = remote.parse(remote.text_of(replace(GOOD, mutations=tried)))
+        assert found is not None and found.mutations == tried
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"path": "a.py"', '"path": 1'),
+        ('"line": 2', '"line": true'),
+        ('"line": 2', '"line": "2"'),
+        ('"what": "x"', '"what": null'),
+        ('"source_sha256": "abc"', '"source_sha256": 0'),
+        ('"killed": true', '"killed": "true"'),
+        ('"timed_out": true', '"timed_out": 1'),
+    ],
+)
+def test_a_malformed_change_makes_the_whole_record_unreadable(old: str, new: str) -> None:
+    text = remote.text_of(replace(GOOD, mutations=(TRIED,)))
+    assert text.count(old) == 1 and remote.parse(text.replace(old, new)) is None
+    assert remote.parse(remote.text_of(GOOD).replace("{", '{"mutations": 3,', 1)) is None
+
+
+def test_running_the_check_again_keeps_the_changes_tried_only_on_the_same_inputs(engine: lab.Repo) -> None:
+    passing = (PYTHON, "-c", "pass")
+    assert remote.run(engine.path, ENGINE, passing, None)[0] == 0
+    first = remote.read(engine.path, ENGINE)
+    assert first is not None and first.mutations is None
+    remote.save(engine.path, ENGINE, replace(first, mutations=(TRIED,)))
+    assert remote.run(engine.path, ENGINE, passing, None)[0] == 0
+    again = remote.read(engine.path, ENGINE)
+    assert again is not None and again.mutations == (TRIED,)
+    engine.write("engines/steps.txt", "two\n")
+    engine.must("git", "commit", "-q", "-am", "input")
+    assert remote.run(engine.path, ENGINE, passing, None)[0] == 0
+    moved = remote.read(engine.path, ENGINE)
+    assert moved is not None and moved.mutations is None
 
 
 @pytest.mark.parametrize(
@@ -318,6 +391,10 @@ def test_every_remote_scenario_gets_its_expected_verdict(index: int, tmp_path: P
         ("任せたファイルの変異が手元で1つも落ちず、別の機械の結果が無い", (scenarios.REMOTE,)),
         ("任せたファイルを、別の機械の結果を記録した後で変える", (scenarios.REMOTE,)),
         ("任せたファイルの変異の1つを、手元のテストが落とす", (MUTATION,)),
+        ("手元で生き残った変異を、別の機械で試した記録が無い", (MUTATION,)),
+        ("手元で生き残った変異が、別の機械でも生き残った記録がある", (MUTATION,)),
+        ("別の機械の記録にあるのが、手元で生き残ったのとは違う変異", (MUTATION,)),
+        ("変異を別の機械で試した後で、そのファイルを変える", (scenarios.REMOTE, MUTATION)),
     ],
 )
 def test_an_entrusted_file_is_stopped_by_exactly_one_check(

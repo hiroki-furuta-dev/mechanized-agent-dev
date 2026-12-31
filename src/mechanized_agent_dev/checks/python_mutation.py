@@ -16,10 +16,10 @@ from mechanized_agent_dev.checks.python_test_strength import is_test_file
 from mechanized_agent_dev.checks.python_tests import DURATION
 from mechanized_agent_dev.checks.python_tests import seconds as test_seconds
 from mechanized_agent_dev.checks.python_tests import spent as test_spent
-from mechanized_agent_dev.model import Context, Result
+from mechanized_agent_dev.model import Context, Remote, Result
 
 NAME = "mutation"
-LIMIT = 10
+LIMIT = 20
 SHORTEST = 60.0
 SLOWEST = 900.0
 NO_TESTS = 5
@@ -53,7 +53,7 @@ ARITHMETIC: dict[type[ast.operator], tuple[type[ast.operator], str]] = {
 FIX = (
     "直し方: 示された行を、示されたとおりに変えると落ちるテストを足す(その行の振る舞いを確かめるテスト)。"
     "振る舞いを持たない行なら、その行を消す。"
-    f"この検査は、変更した関数の中の行を、多くて {LIMIT} か所、1か所ずつ変えてテストを実行する"
+    f"この検査は、変更した関数の中の行を、1行に1か所、1回に多くて {LIMIT} か所、1か所ずつ変えてテストを実行する"
     "(テストが速く終わる場所から試し、テストの検査にかかった時間を過ぎたら、残りの場所は試さない。"
     "関係するテストのうち短く終わるファイルを先に実行し、その時間は数えない)"
 )
@@ -141,19 +141,22 @@ def mutants(path: str, source: str, lines: frozenset[int] | None) -> list[Mutant
 
 
 def chosen(found: list[Mutant], limit: int) -> list[Mutant]:
-    places: dict[tuple[str, int], list[Mutant]] = {}
+    places: dict[tuple[str, int], Mutant] = {}
+    for mutant in sorted(found, key=lambda mutant: mutant.path):
+        places[mutant.path, mutant.line] = mutant
+    picked = list(places.values())
+    if len(picked) <= limit:
+        return picked
+    step = (len(picked) - 1) / (limit - 1)
+    return [picked[index] for index in dict.fromkeys(round(number * step) for number in range(limit))]
+
+
+def selected(found: list[Mutant], remotes: tuple[Remote, ...], limit: int) -> list[Mutant]:
+    names = {path: remote.name for remote in remotes if remote.mutation_verify for path in remote.mutation}
+    groups = dict[str | None, list[Mutant]]()
     for mutant in found:
-        places.setdefault((mutant.path, mutant.line), []).append(mutant)
-    groups = list(places.values())
-    if len(groups) > limit:
-        step = (len(groups) - 1) / (limit - 1)
-        return [groups[index][0] for index in dict.fromkeys(round(number * step) for number in range(limit))]
-    picked = list[Mutant]()
-    depth = 0
-    while len(picked) < limit and any(len(group) > depth for group in groups):
-        picked.extend(group[depth] for group in groups if len(group) > depth)
-        depth += 1
-    return picked[:limit]
+        groups.setdefault(names.get(mutant.path), []).append(mutant)
+    return [mutant for group in groups.values() for mutant in chosen(group, limit)]
 
 
 def changed_lines(root: Path, before: str, after: str | None, path: str) -> frozenset[int] | None:
@@ -349,7 +352,7 @@ def run(context: Context) -> Result:
             if target.is_file():
                 lines = changed_lines(root, before, after, path)
                 found.extend(mutants(path, target.read_text(encoding="utf-8"), lines))
-        kept = chosen(found, LIMIT)
+        kept = selected(found, context.config.remote, LIMIT)
         picked = share(kept, context.config.remote, context.part)
         tests = test_files(directory)
         trial = Trial(directory, patience(test_seconds))
@@ -368,7 +371,7 @@ def run(context: Context) -> Result:
         tried, alive = survivors(ordered, limit, verdict, clock)
     if alive is None:
         return Result(NAME, False, tried, (*trial.trouble, UNSOUND))
-    notes = tally(len(found), len(kept), len(picked), ((LATE, len(picked) - tried),), context.part)
+    notes = tally(found, len(kept), len(picked), ((LATE, len(picked) - tried),), context.part)
     elsewhere = {mutant.path for mutant in kept} - {mutant.path for mutant in picked}
     here = [path for path in sources if path not in elsewhere]
     killed = [mutant for mutant in ordered[:tried] if mutant not in alive]

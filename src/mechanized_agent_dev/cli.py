@@ -27,13 +27,14 @@ from mechanized_agent_dev import (
     parts,
     passed,
     remote,
+    remote_mutate,
     run_report,
     scope,
     stop,
     tools,
 )
 from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
-from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result, RunSettings
+from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Remote, Result, RunSettings
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
@@ -187,14 +188,22 @@ def parser() -> argparse.ArgumentParser:
         "commit していない変更があるときは実行しない。書いた結果を commit すると、mad check の remote の検査が、"
         "結果が合格で、入力が結果を記録したときから変わっていないことを確かめる。"
         "手元のテストでは確かめられないファイルは、同じ表に mutation = [ファイル…] と書いて、この検査に任せる"
-        "(inputs の中のファイルだけ。手元のテストが1か所でも落としたファイルは任せない)",
+        "(inputs の中のファイルだけ。手元のテストが1か所でも落としたファイルは任せない)。"
+        "mutate: mutation に書いたファイルのコードを、ファイルの写しの上で1か所ずつ変えて検査のコマンドを実行し、"
+        "落ちたかを同じ結果のファイルに足す。使い方: mad remote mutate NAME [--base REF] -- COMMAND。"
+        "--base を付けると、REF との分かれ目から変えた行だけを試す(mad check の --base と同じ REF を渡す)。"
+        "同じ表に mutation_verify = true と書くと、手元のテストで生き残った変異は、今の入力で落ちた記録が全部あるときだけ通る。"
+        "変異1か所の実行は mutation_timeout 秒(既定 300)で打ち切り、落ちたと数える",
     )
-    distant.add_argument("action", choices=("run",))
+    distant.add_argument("action", choices=("run", "mutate"))
     distant.add_argument("name", metavar="NAME", help="[tool.mad.remote] に書いた検査の名前")
     distant.add_argument(
         "--junit",
         metavar="FILE",
-        help="検査のコマンドが書く JUnit の XML。指定すると、合格したテストの数を件数にする。NAME より前に書く",
+        help="検査のコマンドが書く JUnit の XML。指定すると、合格したテストの数を件数にする。NAME より前に書く。run だけで使う",
+    )
+    distant.add_argument(
+        "--base", metavar="REF", help="REF との分かれ目から変えた行だけで変異を試す。mutate だけで使う"
     )
     distant.add_argument("rest", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="実行する検査のコマンド")
     commands.add_parser(
@@ -291,6 +300,36 @@ class Options:
     timeout: float | None
     notify: str | None
     notify_always: bool
+
+
+def based(rest: tuple[str, ...]) -> tuple[str | None, tuple[str, ...]]:
+    match rest:
+        case ("--base", ref, *after):
+            command = after
+        case (first, *after) if first.startswith("--base="):
+            ref, command = first.removeprefix("--base="), after
+        case _:
+            return None, rest
+    return ref, tuple(command[1:] if command[:1] == ["--"] else command)
+
+
+def run_remote(root: Path, remotes: tuple[Remote, ...], args: Options) -> int:
+    declared = {found.name: found for found in remotes}
+    if args.name not in declared:
+        print(
+            f"[tool.mad.remote] に無い名前: {args.name}。"
+            f"直し方: {', '.join(sorted(declared)) or '(まだ1つも無い)'} のどれかを渡すか、pyproject.toml に足す",
+            file=sys.stderr,
+        )
+        return 2
+    chosen = declared[args.name]
+    if args.action == "mutate":
+        base, command = based(args.rest) if args.base is None else (args.base, args.rest)
+        code, line = remote_mutate.run(root, chosen, command, base)
+    else:
+        code, line = remote.run(root, chosen, args.rest, args.junit)
+    print(line, file=sys.stdout if code == 0 else sys.stderr)
+    return code
 
 
 def options(argv: Sequence[str] | None) -> Options:
@@ -637,17 +676,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "run":
             return run_job(root, loaded.run, args)
         if args.command == "remote":
-            declared = {found.name: found for found in loaded.remote}
-            if args.name not in declared:
-                print(
-                    f"[tool.mad.remote] に無い名前: {args.name}。"
-                    f"直し方: {', '.join(sorted(declared)) or '(まだ1つも無い)'} のどれかを渡すか、pyproject.toml に足す",
-                    file=sys.stderr,
-                )
-                return 2
-            code, line = remote.run(root, declared[args.name], args.rest, args.junit)
-            print(line, file=sys.stdout if code == 0 else sys.stderr)
-            return code
+            return run_remote(root, loaded.remote, args)
         if args.command == "languages":
             print("\n".join(language_table(loaded)))
             return 0

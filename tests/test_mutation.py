@@ -106,12 +106,16 @@ def numbered(count: int, per_line: int = 1) -> list[Mutant]:
 
 def test_too_many_places_are_thinned_evenly_from_first_to_last() -> None:
     picked = python_mutation.chosen(numbered(28, 2), 10)
-    assert [mutant.what for mutant in picked] == [f"{line}-0" for line in (0, 3, 6, 9, 12, 15, 18, 21, 24, 27)]
+    assert [mutant.what for mutant in picked] == [f"{line}-1" for line in (0, 3, 6, 9, 12, 15, 18, 21, 24, 27)]
 
 
-def test_few_places_get_one_change_each_before_a_second_one() -> None:
+def test_a_line_gets_only_its_innermost_change_even_when_there_is_room() -> None:
     picked = python_mutation.chosen(numbered(3, 5), 10)
-    assert [mutant.what for mutant in picked] == "0-0 1-0 2-0 0-1 1-1 2-1 0-2 1-2 2-2 0-3".split()
+    assert [mutant.what for mutant in picked] == ["0-4", "1-4", "2-4"]
+    returned = python_mutation.mutants("m.py", EVERY_KIND, frozenset({7}))
+    assert [mutant.what for mutant in python_mutation.chosen(returned, 10)] == ["2 を 3 に変えた"]
+    apart = [Mutant("b.py", 1, "b", ""), Mutant("a.py", 1, "a", ""), Mutant("b.py", 1, "c", "")]
+    assert [mutant.what for mutant in python_mutation.chosen(apart, 10)] == ["a", "c"]
     assert python_mutation.chosen([], 10) == []
     assert len(python_mutation.chosen(numbered(10), 10)) == 10
 
@@ -343,6 +347,8 @@ def test_a_failed_test_that_fails_alone_unchanged_is_checked_again_with_the_whol
 
 
 REAL_PYTEST = tools.pytest
+SPREAD_NOTE = "変え方の候補 4 件: 試した 3、試していない 1(同じ行のほかの変異 1)"
+SPREAD_RESULT = Result("mutation", True, 3, (SPREAD_NOTE,))
 REAL_SURVIVORS = python_mutation.survivors
 
 
@@ -360,11 +366,11 @@ class Recorded:
 def test_the_real_test_runner_names_the_failed_test_and_only_that_test_runs_unchanged(
     bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("calc.py", mutation.SPREAD_MODULE)
     bare.write("tests/test_calc.py", manual.TRIPLE_TEST)
     recorded = Recorded()
     monkeypatch.setattr(tools, "pytest", recorded)
-    assert python_mutation.run(context(bare, "calc.py", "tests/test_calc.py")) == Result("mutation", True, 3)
+    assert python_mutation.run(context(bare, "calc.py", "tests/test_calc.py")) == SPREAD_RESULT
     assert recorded.calls == [("-x",), ("-x", "tests/test_calc.py::test_triple"), ("-x",), ("-x",)]
 
 
@@ -449,7 +455,7 @@ LIGHT_TRIPLE_TEST = "from calc import triple\n\n\ndef test_light() -> None:\n   
 def test_a_change_only_the_heavy_file_catches_is_found_and_the_light_time_is_not_counted(
     bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("calc.py", mutation.SPREAD_MODULE)
     bare.write("tests/test_calc.py", manual.TRIPLE_TEST)
     bare.write("tests/test_light.py", LIGHT_TRIPLE_TEST)
     changed = context(bare, "calc.py", "tests/test_calc.py", "tests/test_light.py")
@@ -467,10 +473,10 @@ def test_a_change_only_the_heavy_file_catches_is_found_and_the_light_time_is_not
     monkeypatch.setattr(python_mutation, "survivors", survivors)
     recorded = Recorded()
     monkeypatch.setattr(tools, "pytest", recorded)
-    assert python_mutation.run(changed) == Result("mutation", True, 3)
+    assert python_mutation.run(changed) == SPREAD_RESULT
     light, whole = ("-x", "tests/test_light.py"), ("-x",)
     assert recorded.calls.count(light) == 3 and recorded.calls.count(whole) == 2
-    assert recorded.calls[:2] == [light, ("-x", "tests/test_light.py::test_light")]
+    assert recorded.calls[-2:] == [light, ("-x", "tests/test_light.py::test_light")]
     assert counted[0] > 0.1
 
 
@@ -527,7 +533,7 @@ def test_near_tests_are_skipped_when_they_are_the_whole_suite(tmp_path: Path) ->
 def test_places_left_out_by_the_limit_and_by_time_are_said_with_the_reason(
     bare: lab.Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = lab.MODULE + "".join(f"\n\ndef more_{index}() -> int:\n    return {index}\n" for index in range(12))
+    source = lab.MODULE + "".join(f"\n\ndef more_{index}() -> int:\n    return {index}\n" for index in range(22))
     bare.write("calc.py", source)
     alive = list[Mutant]()
 
@@ -538,16 +544,19 @@ def test_places_left_out_by_the_limit_and_by_time_are_said_with_the_reason(
 
     monkeypatch.setattr(python_mutation, "survivors", survivors)
     whole = context(bare, "calc.py")
-    note = "変え方の候補 24 件: 試した 9、試していない 15(1回に試す数の上限を超えた 14、時間切れ 1)"
-    assert python_mutation.run(whole) == Result("mutation", True, 9, (note,))
+    note = (
+        "変え方の候補 44 件: 試した 19、試していない 25(同じ行のほかの変異 22、1回に試す数の上限を超えた 2、時間切れ 1)"
+    )
+    assert python_mutation.run(whole) == Result("mutation", True, 19, (note,))
     share = replace(whole, part=Part(1, 3, bare.path / "share", joining=True))
     assert python_mutation.run(share) == Result(
         "mutation",
         True,
-        2,
+        6,
         (
-            "変え方の候補は全体で 24 件。この分(1/3)に割り当てた 3 件: 試した 2、試していない 1(時間切れ 1)"
-            "。1回に試す数の上限を超えた 14 件は、どの分でも試していない",
+            "変え方の候補は全体で 44 件。この分(1/3)に割り当てた 7 件: 試した 6、試していない 1(時間切れ 1)"
+            "。同じ行のほかの変異 22 件は、どの分でも試していない"
+            "。1回に試す数の上限を超えた 2 件は、どの分でも試していない",
         ),
     )
     alive.append(Mutant("calc.py", 1, "x", ""))
@@ -556,33 +565,42 @@ def test_places_left_out_by_the_limit_and_by_time_are_said_with_the_reason(
 
 def test_one_reason_alone_is_enough_to_say_the_counts() -> None:
     late, over = (mutation_tally.LATE, 1), mutation_tally.OVER
-    assert mutation_tally.tally(3, 3, 3, (late,), None) == ("変え方の候補 3 件: 試した 2、試していない 1(時間切れ 1)",)
-    assert mutation_tally.tally(5, 3, 3, (), None) == (f"変え方の候補 5 件: 試した 3、試していない 2({over} 2)",)
+    assert mutation_tally.tally(numbered(3), 3, 3, (late,), None) == (
+        "変え方の候補 3 件: 試した 2、試していない 1(時間切れ 1)",
+    )
+    assert mutation_tally.tally(numbered(5), 3, 3, (), None) == (
+        f"変え方の候補 5 件: 試した 3、試していない 2({over} 2)",
+    )
+    same = mutation_tally.SAME_LINE
+    assert mutation_tally.tally(numbered(3, 2), 3, 3, (), None) == (
+        f"変え方の候補 6 件: 試した 3、試していない 3({same} 3)",
+    )
 
 
 def test_nothing_is_said_when_every_place_was_tried_or_there_was_none() -> None:
-    assert mutation_tally.tally(3, 3, 3, ((mutation_tally.LATE, 0),), None) == ()
-    assert mutation_tally.tally(0, 0, 0, ((mutation_tally.LATE, 0),), Part(0, 3, Path())) == ()
+    assert mutation_tally.tally(numbered(3), 3, 3, ((mutation_tally.LATE, 0),), None) == ()
+    assert mutation_tally.tally([], 0, 0, ((mutation_tally.LATE, 0),), Part(0, 3, Path())) == ()
 
 
 def test_a_weak_test_is_reported_with_the_place_and_the_fix(bare: lab.Repo) -> None:
-    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("calc.py", mutation.SPREAD_MODULE)
     bare.write("tests/test_calc.py", mutation.TRUTHY_TEST)
     result = python_mutation.run(context(bare, "calc.py", "tests/test_calc.py"))
     assert (result.name, result.ok, result.count) == ("mutation", False, 3)
     assert result.messages == (
-        "コードを変えてもテストが落ちない: calc.py:6 * を + に変えた",
-        "コードを変えてもテストが落ちない: calc.py:6 3 を 4 に変えた",
+        "コードを変えてもテストが落ちない: calc.py:6 2 を 3 に変えた",
+        "コードを変えてもテストが落ちない: calc.py:7 + を - に変えた",
+        SPREAD_NOTE,
         python_mutation.FIX,
     )
-    assert "多くて 10 か所" in python_mutation.FIX and "直し方" in python_mutation.FIX
-    assert (bare.path / "calc.py").read_text(encoding="utf-8") == manual.TRIPLE_MODULE
+    assert "1行に1か所、1回に多くて 20 か所" in python_mutation.FIX and "直し方" in python_mutation.FIX
+    assert (bare.path / "calc.py").read_text(encoding="utf-8") == mutation.SPREAD_MODULE
 
 
 def test_a_test_that_checks_the_value_passes_and_counts_the_changes(bare: lab.Repo) -> None:
-    bare.write("calc.py", manual.TRIPLE_MODULE)
+    bare.write("calc.py", mutation.SPREAD_MODULE)
     bare.write("tests/test_calc.py", manual.TRIPLE_TEST)
-    assert python_mutation.run(context(bare, "calc.py", "tests/test_calc.py")) == Result("mutation", True, 3)
+    assert python_mutation.run(context(bare, "calc.py", "tests/test_calc.py")) == SPREAD_RESULT
     bare.must("git", "add", "-A")
     bare.must("git", "commit", "-q", "-m", "next")
     committed = python_mutation.run(context(bare, "calc.py", before="HEAD^", after="head"))
@@ -613,6 +631,6 @@ def test_a_repository_without_a_first_commit_treats_every_line_as_changed(tmp_pa
     repo.write("calc.py", lab.MODULE)
     repo.write("tests/test_calc.py", "from calc import add\n\n\ndef test_add() -> None:\n    add(2, 3)\n")
     result = python_mutation.run(context(repo, "calc.py"))
-    assert (result.ok, result.count) == (False, 2)
+    assert (result.ok, result.count) == (False, 1)
     assert len(result.messages) == 3
     assert python_mutation.run(context(repo, "calc.py", after="head")) == Result("mutation", True, 0)

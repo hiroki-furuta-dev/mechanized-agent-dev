@@ -57,7 +57,7 @@ def places(
 
 
 REMOTE_KEYS = frozenset({"inputs", "result"})
-REMOTE_OPTIONAL = frozenset({"mutation"})
+REMOTE_OPTIONAL = frozenset({"mutation", "mutation_verify", "mutation_timeout"})
 REMOTE_NAME = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 REMOTE_EXAMPLE = '例: [tool.mad.remote.engine] の下に inputs = ["engines/"] と result = "results/engine.json"'
 ENTRUST_EXAMPLE = '例: inputs = ["engines/"] と mutation = ["engines/glue.cs"]'
@@ -88,6 +88,28 @@ def entrusted(where: str, raw: object, inputs: tuple[str, ...]) -> tuple[str, ..
     return files
 
 
+def verified(where: str, table: dict[str, object], files: tuple[str, ...]) -> bool:
+    found = table.get("mutation_verify", False)
+    if not isinstance(found, bool):
+        raise ConfigError(f"{where} の mutation_verify が真偽値でない。直し方: true か false で書く")
+    if found and not files:
+        raise ConfigError(
+            f"{where} の mutation_verify が true なのに、mutation にファイルが1つも無い。"
+            f"直し方: 別の機械で変異を試すファイルを mutation に書くか、mutation_verify を消す。{ENTRUST_EXAMPLE}"
+        )
+    return found
+
+
+def mutation_timeout(where: str, table: dict[str, object]) -> float:
+    found = positive(table.get("mutation_timeout", Remote.mutation_timeout))
+    if found is None:
+        raise ConfigError(
+            f"{where} の mutation_timeout が正の数でない。"
+            "直し方: 変異1か所の検査を打ち切るまでの秒数を、0 より大きい数で書く(例: mutation_timeout = 300)"
+        )
+    return found
+
+
 def remote_check(name: str, raw: object) -> Remote:
     table = boundary.table(raw)
     where = f"[tool.mad.remote.{name}]"
@@ -97,7 +119,7 @@ def remote_check(name: str, raw: object) -> Remote:
         )
     if table is None or frozenset(table) - REMOTE_OPTIONAL != REMOTE_KEYS:
         raise ConfigError(
-            f"{where} の形が違う。直し方: inputs と result を書く。ほかに書けるのは mutation だけ。{REMOTE_EXAMPLE}"
+            f"{where} の形が違う。直し方: inputs と result を書く。ほかに書けるのは mutation と mutation_verify と mutation_timeout だけ。{REMOTE_EXAMPLE}"
         )
     inputs, result = boundary.strings(table.get("inputs")), table.get("result")
     if not inputs or len(set(inputs)) != len(inputs):
@@ -115,7 +137,8 @@ def remote_check(name: str, raw: object) -> Remote:
             f"{where} の result が inputs の中にある: {result}。"
             "直し方: 結果のファイルは inputs の外に置く(中に置くと、結果を入れるたびに入力が変わり、結果が古くなる)"
         )
-    return Remote(name, inputs, result, entrusted(where, table.get("mutation"), inputs))
+    files = entrusted(where, table.get("mutation"), inputs)
+    return Remote(name, inputs, result, files, verified(where, table, files), mutation_timeout(where, table))
 
 
 def remotes(raw: object) -> tuple[Remote, ...]:
