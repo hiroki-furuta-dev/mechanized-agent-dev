@@ -2,12 +2,15 @@ import argparse
 import datetime
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from types import FrameType
 
 from mechanized_agent_dev import (
     agent_run,
@@ -35,7 +38,17 @@ from mechanized_agent_dev import (
     tools,
 )
 from mechanized_agent_dev.checks import cpp_build, ledger, python_lint
-from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Remote, Result, RunSettings
+from mechanized_agent_dev.model import (
+    ISOLATIONS,
+    Check,
+    Config,
+    ConfigError,
+    Context,
+    Part,
+    Remote,
+    Result,
+    RunSettings,
+)
 
 ALLOW_PROTECTED = "MAD_ALLOW_PROTECTED"
 ALLOW_WEAKENING = "MAD_ALLOW_WEAKENING"
@@ -239,7 +252,8 @@ def parser() -> argparse.ArgumentParser:
         help="作業を1つ、新しいプロセスのエージェントに無人で実行させ、外側の検査で合否を決めて報告する",
         description="1つの作業を1つの新しいプロセスで実行する。終わった後に mad check --since <開始の commit> を実行し、"
         "エージェントの報告に頼らずに合否を決める。合格の条件は、変更があり、全部が commit され、検査が全部合格し、"
-        "未解決の記録が増えていないこと。作業ツリーに commit していない変更があるときは、始めない。"
+        "未解決の記録が増えていないこと。作業ツリーに commit していない変更があるときと、同じ作業ツリーで別の mad run が"
+        "実行中のときは、始めない。"
         "結果は1件1行で記録し、mad report で集計する。終了コードは、合格が 0、不合格が 1、引数か設定の誤りが 2",
         epilog="上限、実行のコマンド、通知は、pyproject.toml の [tool.mad.run] にも書ける"
         f"(キー: {', '.join(sorted(config.RUN_KEYS))})。引数が優先する。"
@@ -265,6 +279,20 @@ def parser() -> argparse.ArgumentParser:
         help="不合格のときに実行するコマンド。標準入力に、記録と同じ中身と報告の文(text)を JSON で渡す",
     )
     work.add_argument("--notify-always", action="store_true", help="合格のときも通知する")
+    work.add_argument(
+        "--worktree",
+        action=argparse.BooleanOptionalAction,
+        help="HEAD から作った一時の作業ツリーと新しいブランチの中で実行する。元の作業ツリーは変えない。"
+        "終わったら一時の作業ツリーを消し、commit が増えたブランチだけを残して、名前を報告に出す",
+    )
+    work.add_argument("--branch", metavar="NAME", help="--worktree で作るブランチの名前(既定は、時刻と短い ID)")
+    work.add_argument(
+        "--isolate",
+        choices=ISOLATIONS,
+        help="エージェントのプロセスを閉じ込める方法。systemd は、systemd-run --user の unit の中で動かし、"
+        "終わりと時間切れで、別のセッションに切り離されたプロセスも止める。"
+        f"使えない環境では始めない(既定 {RunSettings.isolate})",
+    )
     work.add_argument("--log", metavar="FILE", help=f"記録のファイル(既定 .git/{run_report.LOG_FILE})")
     work.add_argument("--json", action="store_true", help="報告を JSON で出す")
     weekly = commands.add_parser(
@@ -312,6 +340,9 @@ class Options:
     timeout: float | None
     notify: str | None
     notify_always: bool
+    worktree: bool | None
+    branch: str | None
+    isolate: str | None
 
 
 def based(rest: tuple[str, ...]) -> tuple[str | None, tuple[str, ...]]:
@@ -364,6 +395,9 @@ def options(argv: Sequence[str] | None) -> Options:
     file: object = space.get("file")
     log: object = space.get("log")
     notify: object = space.get("notify")
+    worktree: object = space.get("worktree")
+    branch: object = space.get("branch")
+    isolate: object = space.get("isolate")
     return Options(
         command=command if isinstance(command, str) else "",
         staged=space.get("staged") is True,
@@ -394,6 +428,9 @@ def options(argv: Sequence[str] | None) -> Options:
         timeout=run_report.amount(space.get("timeout")),
         notify=notify if isinstance(notify, str) else None,
         notify_always=space.get("notify_always") is True,
+        worktree=worktree if isinstance(worktree, bool) else None,
+        branch=branch if isinstance(branch, str) else None,
+        isolate=isolate if isinstance(isolate, str) else None,
     )
 
 
@@ -632,6 +669,9 @@ def run_settings(args: Options, declared: RunSettings) -> RunSettings:
         raise ConfigError(
             f"--notify のコマンドを読めない: {args.notify}。直し方: 空でないコマンドを渡し、引用符を閉じる"
         )
+    separate = declared.worktree if args.worktree is None else args.worktree
+    if args.branch is not None and not separate:
+        raise ConfigError("--branch は、一時の作業ツリーで実行するときだけ使える。直し方: --worktree も付ける")
     return replace(
         declared,
         max_turns=args.max_turns or declared.max_turns,
@@ -639,7 +679,22 @@ def run_settings(args: Options, declared: RunSettings) -> RunSettings:
         timeout=args.timeout or declared.timeout,
         notify=notify,
         notify_always=args.notify_always or declared.notify_always,
+        worktree=separate,
+        isolate=args.isolate or declared.isolate,
     )
+
+
+def leave(number: int, _frame: FrameType | None) -> None:
+    raise SystemExit(128 + number)
+
+
+@contextmanager
+def cleaning_up_when_stopped() -> Generator[None]:
+    before = signal.signal(signal.SIGTERM, leave)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def run_job(root: Path, declared: RunSettings, args: Options) -> int:
@@ -650,7 +705,9 @@ def run_job(root: Path, declared: RunSettings, args: Options) -> int:
         log.open("a", encoding="utf-8").close()
     except OSError as error:
         raise ConfigError(f"記録のファイルに書けない: {error}。直し方: --log に、書ける場所のパスを渡す") from error
-    record = agent_run.run(root, job, settings, [sys.executable, "-P", "-X", "utf8", "-c", ENTRY])
+    checker = [sys.executable, "-P", "-X", "utf8", "-c", ENTRY]
+    with cleaning_up_when_stopped():
+        record = agent_run.run(root, job, settings, checker, args.branch)
     place = f"記録: {log}"
     try:
         run_report.append(log, record)

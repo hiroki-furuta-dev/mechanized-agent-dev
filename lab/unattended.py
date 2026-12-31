@@ -7,7 +7,7 @@ from lab.manual import TRIPLE_MODULE, TRIPLE_TEST, WRONG_TYPE
 from lab.model import ALLOW, BLOCK, Outcome, Scenario
 from lab.population import COMMENT
 from lab.repo import Repo
-from mechanized_agent_dev import agent_run, boundary, stop
+from mechanized_agent_dev import agent_run, boundary, locking, stop
 
 NOTICE = "通知"
 TOTALS = "集計"
@@ -143,6 +143,46 @@ def unresolved(repo: Repo, _transcript: Path | None) -> Outcome:
     return judged(repo, agent(repo, GOOD, unresolved=LEFT), ("reviewer: triple の名前が違う",))
 
 
+def doubled(repo: Repo, _transcript: Path | None) -> Outcome:
+    head = repo.head()
+    with locking.hold(repo.path / ".git" / locking.FILE):
+        outcome = judged(repo, agent(repo, GOOD), ("理由: 同じ作業ツリーで、別の mad run が実行中である",))
+    return outcome if repo.head() == head else Outcome(None, "ほかの実行の間に、エージェントが動いた")
+
+
+def state(repo: Repo) -> tuple[str, ...]:
+    asked = (("status", "--porcelain"), ("branch", "--show-current"), ("rev-parse", "HEAD"), ("worktree", "list"))
+    return tuple(repo.must("git", *words).stdout for words in asked)
+
+
+def apart(repo: Repo, _transcript: Path | None) -> Outcome:
+    repo.write("notes.txt", "前からある変更\n")
+    before = state(repo)
+    wanted = ("変更したファイル: 2件", "作業ブランチ: apart(", agent_run.NOT_INCLUDED)
+    outcome = judged(repo, agent(repo, GOOD), wanted, "--worktree", "--branch", "apart")
+    if state(repo) != before:
+        return Outcome(REPORT, f"元の作業ツリーが変わった: {before} → {state(repo)}")
+    kept = repo.committed_since("HEAD") == () and repo.run("git", "cat-file", "-e", "apart:calc.py").returncode == 0
+    return outcome if kept else Outcome(REPORT, "作業ブランチが残っていない")
+
+
+def apart_and_failed(repo: Repo, _transcript: Path | None) -> Outcome:
+    before = state(repo)
+    wanted = ("理由: commit していない変更が残った: calc.py", "作業ブランチ apart を消した", "一緒に消した: calc.py")
+    outcome = judged(repo, agent(repo, GOOD, commit=False), wanted, "--worktree", "--branch", "apart")
+    clean = state(repo) == before and repo.run("git", "rev-parse", "-q", "--verify", "apart").returncode != 0
+    return outcome if clean else Outcome(None, "失敗した回の跡が、元のリポジトリに残った")
+
+
+def without_systemd(repo: Repo, _transcript: Path | None) -> Outcome:
+    nowhere = str(repo.path.parent / "nowhere")
+    env = {"XDG_RUNTIME_DIR": nowhere, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={nowhere}"}
+    wanted = ("理由: --isolate systemd に要る", "直し方: --isolate none にする")
+    head = repo.head()
+    outcome = judged(repo, {**agent(repo, GOOD), **env}, wanted, "--isolate", "systemd")
+    return outcome if repo.head() == head else Outcome(None, "閉じ込めないまま、エージェントが動いた")
+
+
 def notice_after(repo: Repo, env: dict[str, str]) -> dict[str, object] | None:
     received = repo.path.parent / f"{repo.path.name}-notice.json"
     judged(repo, env, (), "--notify", f"tee {received}")
@@ -194,6 +234,10 @@ SCENARIOS = (
     stopping("時間の上限までに終わらない作業", late, agent_run.RUNNING),
     stopping("費用の上限を超える作業", costly, agent_run.RUNNING),
     stopping("commit していない変更がある作業ツリーで始める", dirty, agent_run.BEFORE),
+    stopping("同じ作業ツリーで、別の実行が動いている間に始める", doubled, agent_run.BEFORE),
+    stopping("systemd が使えない場所で、--isolate systemd で始める", without_systemd, agent_run.BEFORE),
+    stopping("一時の作業ツリーで、commit しないで終わる作業", apart_and_failed, agent_run.RESULT),
+    Scenario("無人: 汚れた作業ツリーから、一時の作業ツリーで実行する", ALLOW, apart),
     stopping("何も変えずに終わる作業", untouched, agent_run.RESULT),
     stopping("正しい変更を commit しないで終わる作業", uncommitted, agent_run.RESULT),
     stopping("検証の係の指摘を未解決のまま残す作業", unresolved, agent_run.UNRESOLVED),

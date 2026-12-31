@@ -34,6 +34,7 @@ class Record:
     cost_usd: float | None = None
     said: str = ""
     glossary: tuple[str, ...] = ()
+    branch: str = ""
 
 
 @dataclass(frozen=True)
@@ -94,7 +95,7 @@ def parse(text: str) -> Record | None:
     start, end, seconds = table.get("start_commit"), table.get("end_commit"), amount(table.get("seconds"))
     failed, details = boundary.strings(table.get("failed_checks")), boundary.strings(table.get("details"))
     changed, unresolved = boundary.strings(table.get("changed")), boundary.strings(table.get("unresolved"))
-    warnings = boundary.strings(table.get("warnings"))
+    warnings, branch = boundary.strings(table.get("warnings")), table.get("branch", "")
     glossary = boundary.strings(table.get("glossary", list[object]()))
     if (
         not isinstance(at, str)
@@ -113,6 +114,7 @@ def parse(text: str) -> Record | None:
         or unresolved is None
         or warnings is None
         or glossary is None
+        or not isinstance(branch, str)
     ):
         return None
     return Record(
@@ -134,6 +136,7 @@ def parse(text: str) -> Record | None:
         cost_usd=amount(table.get("cost_usd")),
         said=said,
         glossary=glossary,
+        branch=branch,
     )
 
 
@@ -176,6 +179,11 @@ def render(record: Record) -> str:
     lines.extend(section(f"変更したファイル: {len(record.changed)}件({span})", record.changed))
     if not record.changed:
         lines.append(f"変更したファイル: 0件({span})")
+    if record.branch:
+        lines.append(
+            f"作業ブランチ: {record.branch}(確かめる: git log -p {record.start_commit[:SHORT]}..{record.branch}、"
+            f"消す: git branch -D {record.branch})"
+        )
     lines.extend(section("用語集の変更(暫定承認。人が確かめる):", record.glossary))
     lines.extend(section(f"未解決の記録(人が確かめる): {len(record.unresolved)}件", record.unresolved))
     lines.extend(section("注意:", record.warnings))
