@@ -226,6 +226,7 @@ def test_list_prints_the_check_names(bare: lab.Repo) -> None:
         "lessons",
         "language-scope",
         "remote",
+        "secrets",
         "ruff-format",
         "ruff",
         "types",

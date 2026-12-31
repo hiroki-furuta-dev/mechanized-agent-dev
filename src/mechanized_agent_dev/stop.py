@@ -323,10 +323,10 @@ def crashed(error: Exception, again: bool) -> dict[str, str]:
 
 def with_context_notice(root: Path, data: dict[str, object], decision: dict[str, str] | None) -> dict[str, str] | None:
     try:
-        threshold = config.load(root).handoff_tokens
+        loaded = config.load(root)
     except ConfigError:
         return decision
-    notice = handoff.notice(root, data.get("transcript_path"), data.get("session_id"), threshold)
+    notice = handoff.notice(root, data.get("transcript_path"), data.get("session_id"), loaded)
     if notice is None:
         return decision
     before = (decision or {}).get("systemMessage")

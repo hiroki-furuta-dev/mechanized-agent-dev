@@ -30,6 +30,11 @@ def show(repo: Path, spec: str) -> str | None:
     return proc.stdout if proc.returncode == 0 else None
 
 
+def blob(repo: Path, spec: str) -> bytes | None:
+    proc = subprocess.run(["git", "cat-file", "blob", spec], cwd=repo, capture_output=True, check=False)
+    return proc.stdout if proc.returncode == 0 else None
+
+
 def changed_against(repo: Path, ref: str) -> tuple[str, ...]:
     tracked = _names(_git(repo, "diff", "--no-renames", "--name-only", "-z", ref))
     untracked = _names(_git(repo, "ls-files", "-z", "--others", "--exclude-standard"))
@@ -79,6 +84,10 @@ def tracked_at(repo: Path, ref: str, *prefixes: str) -> tuple[str, ...]:
 
 def git_dir(repo: Path) -> str:
     return _git(repo, "rev-parse", "--absolute-git-dir").strip()
+
+
+def hook_file(repo: Path, name: str) -> Path:
+    return repo / _git(repo, "rev-parse", "--git-path", f"hooks/{name}").strip()
 
 
 def common_dir(repo: Path) -> Path:

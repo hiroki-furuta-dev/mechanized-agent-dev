@@ -18,6 +18,7 @@ from mechanized_agent_dev import (
     config,
     cpp,
     csharp,
+    doctor,
     gitio,
     hooks,
     init,
@@ -150,6 +151,18 @@ def parser() -> argparse.ArgumentParser:
     able.add_argument(
         "--hooks", choices=tuple(agents.AGENTS), help="このエージェントの、検査の入口を呼ぶ hook の設定を JSON で出す"
     )
+    diagnosis = commands.add_parser(
+        "doctor",
+        help="検査とエージェントの hook が、このリポジトリで働く状態かを点検する",
+        description="設定、commit の前の検査、指示ファイルと台帳、エージェントの hook の設定を点検し、"
+        f"{config.CONFIG_FILE} を編集する模擬の入力を hook の入口に渡して、拒否が返ることを確かめる。"
+        "不合格の項目には直し方が出る。対象は claude と、hook の設定のファイルがあるエージェント。"
+        "エージェントそのものは起動しない。終了コードは、不合格が1つでもあれば 1、無ければ 0",
+    )
+    diagnosis.add_argument(
+        "--agent", dest="only", choices=tuple(agents.AGENTS), help="このエージェントだけを、設定が無くても点検する"
+    )
+    diagnosis.add_argument("--json", action="store_true", help="点検の結果を JSON で出す")
     record = commands.add_parser(
         "ledger",
         help="誤りの台帳に1件足す・類型の一覧を出す",
@@ -260,6 +273,7 @@ class Options:
     fast: bool
     event: str
     agent: str
+    only: str | None
     hooks: str | None
     action: str
     kind: str | None
@@ -292,6 +306,7 @@ def options(argv: Sequence[str] | None) -> Options:
     name: object = space.get("name")
     junit: object = space.get("junit")
     hook_settings: object = space.get("hooks")
+    only: object = space.get("only")
     listed: object = space.get("rest")
     rest = boundary.strings(listed) or ()
     text: object = space.get("text")
@@ -310,6 +325,7 @@ def options(argv: Sequence[str] | None) -> Options:
         fast=space.get("fast") is True,
         event=str(space.get("event")),
         agent=str(space.get("agent")),
+        only=only if isinstance(only, str) else None,
         hooks=hook_settings if isinstance(hook_settings, str) else None,
         action=str(space.get("action")),
         kind=kind if isinstance(kind, str) else None,
@@ -400,6 +416,16 @@ def run_hook(event: str, agent: str, text: str) -> int:
     if event == "failure":
         return hooks.failure(text)
     return hooks.pre(text, agent) if event == "pre" else hooks.post(text, agent)
+
+
+def diagnose(root: Path, only: str | None, as_json: bool) -> int:
+    items = doctor.examine(root, only)
+    ok = doctor.passed(items)
+    if as_json:
+        print(json.dumps({"ok": ok, "items": [asdict(item) for item in items]}, ensure_ascii=False))
+    else:
+        print(doctor.render(items))
+    return 0 if ok else 1
 
 
 def ledger_entries(root: Path) -> list[ledger.Entry]:
@@ -603,6 +629,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if args.command == "ledger":
             return ledger_list(root) if args.action == "list" else ledger_add(root, args.kind, args.what)
+        if args.command == "doctor":
+            return diagnose(root, args.only, args.as_json)
         if args.command == "report":
             return report_runs(root, args)
         loaded = config.load(root)

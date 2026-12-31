@@ -29,6 +29,7 @@ from mechanized_agent_dev.checks import (
     python_tests,
     python_types,
     remote_results,
+    secrets,
 )
 from mechanized_agent_dev.model import Check, Config, ConfigError, Context, Part, Result
 
@@ -107,6 +108,7 @@ COMMON: dict[str, Check] = {
     lesson_format.NAME: lesson_format.run,
     language_scope.NAME: scope_check,
     remote_results.NAME: remote_results.run,
+    secrets.NAME: secrets.run,
 }
 
 EMPTY = (

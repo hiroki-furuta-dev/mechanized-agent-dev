@@ -11,6 +11,7 @@ from lab import (
     canary,
     cpp,
     csharp,
+    doctor,
     handoff,
     hooks,
     install,
@@ -22,6 +23,7 @@ from lab import (
     population,
     remote,
     runner,
+    secrets,
     stop,
     unattended,
 )
@@ -82,6 +84,8 @@ def main() -> int:
         *remote.SCENARIOS,
         *adapters.SCENARIOS,
         *unattended.SCENARIOS,
+        *secrets.SCENARIOS,
+        *doctor.SCENARIOS,
         *agent.scenarios(args.agent),
     )
     chosen = [
