@@ -1,4 +1,16 @@
 {
+  "extraKnownMarketplaces": {
+    "mechanized-agent-dev": {
+      "source": {
+        "source": "github",
+        "repo": "hiroki-furuta-dev/mechanized-agent-dev"
+      }
+    }
+  },
   "autoCompactWindow": 500000,
-  "idleCompaction": false
+  "idleCompaction": false,
+  "enabledPlugins": {
+    "mechanized-agent-dev@mechanized-agent-dev": true
+  }
 }
+
