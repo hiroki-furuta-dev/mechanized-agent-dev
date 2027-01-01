@@ -149,6 +149,30 @@ def test_remaining_steps_disappear_once_they_are_done(product: Path) -> None:
     assert not any("残りの手順" in line for line in init.run(product, False).lines)
 
 
+def test_remaining_looks_for_the_commit_hook_where_git_runs_it(
+    product: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    init.run(product, False)
+    side = tmp_path_factory.mktemp("side") / "tree"
+    author = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    for args in (("add", "-A"), ("commit", "-q", "--no-verify", "-m", "start"), ("worktree", "add", "-q", str(side))):
+        subprocess.run(["git", *author, *args], cwd=product, check=True, capture_output=True)
+    assert any("prek install" in step for step in init.remaining(side))
+    hook = product / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("", encoding="utf-8")
+    assert not any("prek install" in step for step in init.remaining(side))
+    hook.unlink()
+    subprocess.run(["git", "config", "core.hooksPath", "shared"], cwd=product, check=True)
+    assert any("prek install" in step for step in init.remaining(product))
+    shared = product / "shared" / "pre-commit"
+    shared.parent.mkdir(parents=True, exist_ok=True)
+    shared.write_text("", encoding="utf-8")
+    assert not any("prek install" in step for step in init.remaining(product))
+    subprocess.run(["git", "config", "core.hooksPath", str(product / "shared")], cwd=product, check=True)
+    assert not any("prek install" in step for step in init.remaining(side))
+
+
 def test_entry_runs_init_and_returns_its_code(
     product: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

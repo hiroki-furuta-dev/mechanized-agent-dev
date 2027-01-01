@@ -129,7 +129,7 @@ def plugin_enabled(root: Path) -> bool:
 
 def remaining(root: Path) -> list[str]:
     steps: list[str] = []
-    if not (Path(gitio.git_dir(root)) / "hooks" / "pre-commit").is_file():
+    if not gitio.hook_file(root, "pre-commit").is_file():
         steps.append("uv run prek install(commit の前の検査を git に入れる。clone のたびに要る)")
     if not plugin_enabled(root):
         steps.append(f"claude plugin marketplace add {scaffold.REPOSITORY} --scope project")
