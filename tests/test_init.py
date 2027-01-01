@@ -189,7 +189,9 @@ def test_entry_runs_init_and_returns_its_code(
 def test_what_init_places_is_what_this_repository_uses() -> None:
     assert template(scaffold.HOOK_CONFIG_FILE) == scaffold.HOOK_CONFIG
     assert template(scaffold.WORKFLOW_FILE) == scaffold.workflow()
-    assert template(scaffold.SETTINGS_FILE) == scaffold.settings_text(scaffold.AGENT_SETTINGS)
+    settings = init.settings_table(template(scaffold.SETTINGS_FILE)) or {}
+    assert {key: settings.get(key) for key in scaffold.AGENT_SETTINGS} == scaffold.AGENT_SETTINGS
+    assert init.plugin_enabled(TEMPLATE_ROOT) is True
     assert template(scaffold.INSTRUCTION_FILE).splitlines()[1:] == scaffold.INSTRUCTIONS.splitlines()[1:]
     loaded = config.load(TEMPLATE_ROOT)
     placed = boundary.toml_table(scaffold.MAD_TABLE)
